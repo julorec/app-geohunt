@@ -17,17 +17,11 @@ Sur votre dépôt GitHub, ouvrez **Settings → Secrets and variables → Action
 | `SUPABASE_URL` | Oui | URL API du projet (`https://<project-ref>.supabase.co`) |
 | `SUPABASE_ANON_KEY` | Oui | Clé publique `sb_publishable_...` ou `anon` (injectée dans l'APK) |
 | `SUPABASE_SERVICE_ROLE_KEY` | Oui | Clé secrète `sb_secret_...` ou `service_role` (upload Storage + mise à jour `app_releases`) |
-| `DEBUG_KEYSTORE_BASE64` | Recommandé | Clé de signature debug en base64 (garde la même signature sur tous vos builds pour installer les MAJ sans désinstaller) |
-| `RELEASE_KEYSTORE_BASE64` | Optionnel | Uniquement si vous choisissez `build_type = release` (`base64 -w 0 my-upload-key.jks`) |
-| `STORE_PASSWORD` | Optionnel | Mot de passe du keystore release |
-| `KEY_PASSWORD` | Optionnel | Mot de passe de la clé `upload` |
+| `DEBUG_KEYSTORE_BASE64` | Oui | Clé de signature fixe unique en base64 (garantit que chaque nouvelle version met à jour l'app sans jamais désinstaller) |
 
 > **Compatibilité des clés Supabase** : le workflow détecte automatiquement si votre `SUPABASE_SERVICE_ROLE_KEY` est une nouvelle clé `sb_secret_...` (envoyée uniquement dans l'en-tête `apikey`) ou une clé legacy JWT `eyJ...` (`apikey` + `Authorization: Bearer`).
 
-> **Astuce signature (zéro outil requis)** :
-> - En mode **`debug`** (par défaut) : sans `DEBUG_KEYSTORE_BASE64`, le workflow génère automatiquement un keystore debug et l'exporte dans l'artifact `debug-keystore-base64-for-secret` (conservé 1 jour). Copiez son contenu dans le secret GitHub `DEBUG_KEYSTORE_BASE64`.
-> - En mode **`release`** : sans `RELEASE_KEYSTORE_BASE64`, le workflow génère automatiquement `my-upload-key.jks` et exporte l'artifact `release-keystore-for-secrets` (conservé 1 jour) contenant les 3 valeurs à copier dans les secrets GitHub (`RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`).
-> Une fois le secret enregistré, toutes vos prochaines mises à jour auront exactement la même signature (installation par-dessus l'ancienne version sans désinstaller).
+> **Garantie mise à jour sans désinstallation** : le workflow utilise **un seul mode de compilation et une seule signature fixe** (`DEBUG_KEYSTORE_BASE64`), vérifie son empreinte SHA-256 à chaque build et bloque volontairement la publication si ce secret venait à manquer après la première version. Aucun mot de passe supplémentaire (`STORE_PASSWORD` / `KEY_PASSWORD`) n'est requis.
 
 ## 3. Publier une nouvelle version en 1 clic
 1. Allez dans l'onglet **Actions** de votre dépôt GitHub.

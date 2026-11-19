@@ -15,14 +15,6 @@ on:
         description: "Notes de mise à jour affichées dans l'application"
         required: false
         default: "Nouvelle version disponible avec améliorations et correctifs."
-      build_type:
-        description: "Type de build (debug utilise debug.keystore.base64 ; release nécessite un keystore dans les Secrets)"
-        required: true
-        type: choice
-        default: "debug"
-        options:
-          - debug
-          - release
 
 concurrency:
   group: publish-apk-supabase
@@ -144,6 +136,7 @@ jobs:
 
           STORAGE_PATH="android/manhunt-v${VERSION_NAME}-c${NEXT_CODE}.apk"
 
+          echo "current_latest=${CURRENT_LATEST}" >> "$GITHUB_OUTPUT"
           echo "next_code=${NEXT_CODE}" >> "$GITHUB_OUTPUT"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "min_supported=${NEXT_MIN}" >> "$GITHUB_OUTPUT"
@@ -175,83 +168,50 @@ jobs:
           SUPABASE_ANON_KEY=${CLEAN_SUPABASE_ANON_KEY}
           EOF
 
-      - name: Prepare signing keystore
+      - name: Prepare fixed signing keystore
         id: keystore
         env:
-          BUILD_TYPE: ${{ inputs.build_type }}
-          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          CURRENT_LATEST: ${{ steps.version.outputs.current_latest }}
         run: |
           GENERATED_DEBUG="false"
-          GENERATED_RELEASE="false"
-          if [ "$BUILD_TYPE" = "release" ]; then
-            if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
-              if [ -z "$SECRET_STORE_PASSWORD" ] || [ -z "$SECRET_KEY_PASSWORD" ]; then
-                echo "::error::RELEASE_KEYSTORE_BASE64 est configuré mais STORE_PASSWORD ou KEY_PASSWORD est manquant dans les Secrets GitHub."
-                exit 1
-              fi
-              printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
-              echo "EFFECTIVE_STORE_PASSWORD=${SECRET_STORE_PASSWORD}" >> "$GITHUB_ENV"
-              echo "EFFECTIVE_KEY_PASSWORD=${SECRET_KEY_PASSWORD}" >> "$GITHUB_ENV"
-              echo "Keystore release décodé depuis RELEASE_KEYSTORE_BASE64."
-            else
-              EFF_STORE_PASS="${SECRET_STORE_PASSWORD}"
-              if [ -z "$EFF_STORE_PASS" ]; then
-                EFF_STORE_PASS=$(openssl rand -hex 12)
-              fi
-              EFF_KEY_PASS="${SECRET_KEY_PASSWORD:-$EFF_STORE_PASS}"
-              echo "::add-mask::${EFF_STORE_PASS}"
-              echo "::add-mask::${EFF_KEY_PASS}"
-              echo "::notice::Aucun secret RELEASE_KEYSTORE_BASE64 trouvé : génération automatique de my-upload-key.jks. Téléchargez l'artifact 'release-keystore-for-secrets' en bas de cette exécution et enregistrez ses 3 valeurs dans vos Secrets GitHub (RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) pour garder la même signature sur toutes vos prochaines versions."
-              keytool -genkeypair -v \
-                -keystore my-upload-key.jks \
-                -storetype PKCS12 \
-                -storepass "${EFF_STORE_PASS}" \
-                -alias upload \
-                -keypass "${EFF_KEY_PASS}" \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Manhunt GPS,O=Manhunt,C=FR"
-              REL_B64=$(base64 -w 0 my-upload-key.jks)
-              printf 'STORE_PASSWORD=%s\nKEY_PASSWORD=%s\nRELEASE_KEYSTORE_BASE64=%s\n' \
-                "${EFF_STORE_PASS}" "${EFF_KEY_PASS}" "${REL_B64}" > "${RUNNER_TEMP}/release-keystore-secrets.txt"
-              echo "EFFECTIVE_STORE_PASSWORD=${EFF_STORE_PASS}" >> "$GITHUB_ENV"
-              echo "EFFECTIVE_KEY_PASSWORD=${EFF_KEY_PASS}" >> "$GITHUB_ENV"
-              GENERATED_RELEASE="true"
-              echo "Keystore release généré et exporté vers ${RUNNER_TEMP}/release-keystore-secrets.txt."
-            fi
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+            echo "Signature fixe chargée depuis le secret GitHub DEBUG_KEYSTORE_BASE64."
+          elif [ -f debug.keystore.base64 ]; then
+            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
+            echo "Signature fixe chargée depuis debug.keystore.base64."
+          elif [ -f debug.keystore ]; then
+            echo "Signature fixe chargée depuis debug.keystore."
           else
-            if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-              printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
-              echo "Keystore debug décodé depuis le secret DEBUG_KEYSTORE_BASE64."
-            elif [ -f debug.keystore.base64 ]; then
-              tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
-              echo "Keystore debug décodé depuis debug.keystore.base64."
-            elif [ -f debug.keystore ]; then
-              echo "Keystore debug existant trouvé."
-            else
-              echo "::notice::Aucun keystore debug fixe trouvé : génération automatique de debug.keystore via keytool. Téléchargez l'artifact 'debug-keystore-base64-for-secret' en bas de cette exécution et copiez son contenu dans le secret GitHub DEBUG_KEYSTORE_BASE64."
-              keytool -genkeypair -v \
-                -keystore debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-              base64 -w 0 debug.keystore > "${RUNNER_TEMP}/debug-keystore-base64.txt"
-              GENERATED_DEBUG="true"
-              echo "Keystore debug exporté en base64 (${RUNNER_TEMP}/debug-keystore-base64.txt)."
+            if [ "${CURRENT_LATEST:-1}" -gt 1 ]; then
+              echo "::error::Secret DEBUG_KEYSTORE_BASE64 manquant ! Build bloqué volontairement pour éviter de générer une nouvelle signature différente (ce qui obligerait à désinstaller l'app). Ajoutez votre clé dans GitHub > Settings > Secrets and variables > Actions > DEBUG_KEYSTORE_BASE64."
+              exit 1
             fi
+            echo "::notice::Première publication sans DEBUG_KEYSTORE_BASE64 : génération initiale de debug.keystore. Téléchargez l'artifact 'debug-keystore-base64-for-secret' et enregistrez son contenu dans le secret GitHub DEBUG_KEYSTORE_BASE64 avant la prochaine version."
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            base64 -w 0 debug.keystore > "${RUNNER_TEMP}/debug-keystore-base64.txt"
+            GENERATED_DEBUG="true"
           fi
-          echo "generated_debug=${GENERATED_DEBUG}" >> "$GITHUB_OUTPUT"
-          echo "generated_release=${GENERATED_RELEASE}" >> "$GITHUB_OUTPUT"
 
-      - name: Export generated debug keystore for DEBUG_KEYSTORE_BASE64 secret
+          # Vérifie que le keystore est valide et affiche son empreinte SHA-256 constante
+          FINGERPRINT=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA256:|SHA-256:" | head -n 1 || true)
+          if [ -z "$FINGERPRINT" ]; then
+            echo "::error::Le keystore de signature est invalide ou corrompu. Vérifiez la valeur du secret DEBUG_KEYSTORE_BASE64."
+            exit 1
+          fi
+          echo "Empreinte de signature Android (doit rester identique à chaque version) : ${FINGERPRINT}"
+          echo "generated_debug=${GENERATED_DEBUG}" >> "$GITHUB_OUTPUT"
+
+      - name: Export initial signing key for DEBUG_KEYSTORE_BASE64 secret
         if: steps.keystore.outputs.generated_debug == 'true'
         uses: actions/upload-artifact@v4
         with:
@@ -260,37 +220,16 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-      - name: Export generated release keystore for GitHub Secrets
-        if: steps.keystore.outputs.generated_release == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-keystore-for-secrets
-          path: ${{ runner.temp }}/release-keystore-secrets.txt
-          retention-days: 1
-          if-no-files-found: error
-
       - name: Build Android APK
         env:
-          BUILD_TYPE: ${{ inputs.build_type }}
-          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-          STORE_PASSWORD: ${{ env.EFFECTIVE_STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ env.EFFECTIVE_KEY_PASSWORD }}
           NEXT_CODE: ${{ steps.version.outputs.next_code }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: |
-          if [ "$BUILD_TYPE" = "release" ]; then
-            gradle :app:assembleRelease \
-              -PappVersionCode="${NEXT_CODE}" \
-              -PappVersionName="${VERSION_NAME}" \
-              --no-daemon
-            APK_PATH="app/build/outputs/apk/release/app-release.apk"
-          else
-            gradle :app:assembleDebug \
-              -PappVersionCode="${NEXT_CODE}" \
-              -PappVersionName="${VERSION_NAME}" \
-              --no-daemon
-            APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          fi
+          gradle :app:assembleDebug \
+            -PappVersionCode="${NEXT_CODE}" \
+            -PappVersionName="${VERSION_NAME}" \
+            --no-daemon
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK_PATH" ]; then
             echo "::error::APK introuvable à ${APK_PATH}"
