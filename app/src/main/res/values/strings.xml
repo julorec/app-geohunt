@@ -7,4 +7,24 @@
     <string name="role_runner">Fuyard</string>
     <string name="role_hunter">Chasseur</string>
     <string name="launch_hunt">LANCER LA TRAQUE</string>
+    <string name="home_brand_title">Manhunt</string>
+    <string name="home_brand_tagline">Traque GPS multijoueur en temps réel</string>
+    <string name="home_sector_active">SECTEUR ACTIF</string>
+    <string name="home_sector_offline">HORS LIGNE</string>
+    <string name="home_hero_description">Illustration topographique Manhunt avec radar tactique</string>
+    <string name="home_host_eyebrow">NOUVELLE PARTIE</string>
+    <string name="home_host_title">Héberger une partie</string>
+    <string name="home_host_subtitle">Créer un salon, choisir le mode et la zone</string>
+    <string name="home_join_title">Rejoindre une partie</string>
+    <string name="home_join_subtitle">Scanner un QR code ou saisir un code</string>
+    <string name="home_server_required">Connexion serveur requise</string>
+    <string name="home_offline_notice">Connexion en ligne obligatoire (tous les joueurs sont réels).</string>
+    <string name="home_retry_button">Réessayer</string>
+    <string name="home_gps_enable">Activer GPS</string>
+    <string name="home_gps_searching">GPS…</string>
+    <string name="home_gps_status_desc">Statut GPS</string>
+    <string name="home_stat_matches">Parties</string>
+    <string name="home_stat_wins">Victoires</string>
+    <string name="home_stat_rank">Rang</string>
+    <string name="home_view_leaderboard_desc">Voir le classement</string>
 </resources>

@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -53,6 +54,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -266,28 +268,34 @@ fun ManhuntApp(
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
                 if (!useRail && showNavChrome) {
-                    NavigationBar(containerColor = RadarSlate) {
-                        TopTabs.forEach { tab ->
-                            val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateToTab(tab.route) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.label
-                                    )
-                                },
-                                label = { Text(tab.label) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = RunnerEmerald,
-                                    selectedTextColor = RunnerEmerald,
-                                    indicatorColor = RunnerEmeraldContainer,
-                                    unselectedIconColor = TextMuted,
-                                    unselectedTextColor = TextMuted
-                                ),
-                                modifier = Modifier.testTag("nav_${tab.route}")
-                            )
+                    Column {
+                        HorizontalDivider(thickness = 1.dp, color = SurfaceBorder.copy(alpha = 0.7f))
+                        NavigationBar(
+                            containerColor = RadarSlate,
+                            tonalElevation = 0.dp
+                        ) {
+                            TopTabs.forEach { tab ->
+                                val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateToTab(tab.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.label
+                                        )
+                                    },
+                                    label = { Text(tab.label) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = RunnerEmerald,
+                                        selectedTextColor = RunnerEmerald,
+                                        indicatorColor = RunnerEmeraldContainer,
+                                        unselectedIconColor = TextMuted,
+                                        unselectedTextColor = TextMuted
+                                    ),
+                                    modifier = Modifier.testTag("nav_${tab.route}")
+                                )
+                            }
                         }
                     }
                 }
@@ -326,6 +334,7 @@ fun ManhuntApp(
                             )
                         }
                     }
+                    VerticalDivider(thickness = 1.dp, color = SurfaceBorder.copy(alpha = 0.7f))
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
