@@ -17,13 +17,14 @@ Sur votre dépôt GitHub, ouvrez **Settings → Secrets and variables → Action
 | `SUPABASE_URL` | Oui | URL API du projet (`https://<project-ref>.supabase.co`) |
 | `SUPABASE_ANON_KEY` | Oui | Clé publique `sb_publishable_...` ou `anon` (injectée dans l'APK) |
 | `SUPABASE_SERVICE_ROLE_KEY` | Oui | Clé secrète `sb_secret_...` ou `service_role` (upload Storage + mise à jour `app_releases`) |
+| `DEBUG_KEYSTORE_BASE64` | Recommandé | Contenu du fichier `debug.keystore.base64` (garde la même signature sur tous vos builds debug pour installer les MAJ sans désinstaller) |
 | `RELEASE_KEYSTORE_BASE64` | Optionnel | Uniquement si vous choisissez `build_type = release` (`base64 -w 0 my-upload-key.jks`) |
 | `STORE_PASSWORD` | Optionnel | Mot de passe du keystore release |
 | `KEY_PASSWORD` | Optionnel | Mot de passe de la clé `upload` |
 
 > **Compatibilité des clés Supabase** : le workflow détecte automatiquement si votre `SUPABASE_SERVICE_ROLE_KEY` est une nouvelle clé `sb_secret_...` (envoyée uniquement dans l'en-tête `apikey`) ou une clé legacy JWT `eyJ...` (`apikey` + `Authorization: Bearer`).
 
-> **Astuce** : en laissant `build_type = debug` (valeur par défaut), le workflow utilise automatiquement `debug.keystore.base64` du projet — la même signature que les APK exportés depuis AI Studio. Vos joueurs peuvent ainsi installer les mises à jour par-dessus l'app existante sans désinstaller.
+> **Astuce signature** : si `debug.keystore.base64` n'est pas exporté sur GitHub, le workflow génère automatiquement une clé temporaire pour réussir la compilation. Pour que vos joueurs puissent installer chaque nouvelle mise à jour **par-dessus l'ancienne version sans désinstaller**, copiez une seule fois le contenu du fichier `debug.keystore.base64` d'AI Studio dans le secret GitHub `DEBUG_KEYSTORE_BASE64`.
 
 ## 3. Publier une nouvelle version en 1 clic
 1. Allez dans l'onglet **Actions** de votre dépôt GitHub.
