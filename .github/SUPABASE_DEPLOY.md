@@ -24,7 +24,10 @@ Sur votre dépôt GitHub, ouvrez **Settings → Secrets and variables → Action
 
 > **Compatibilité des clés Supabase** : le workflow détecte automatiquement si votre `SUPABASE_SERVICE_ROLE_KEY` est une nouvelle clé `sb_secret_...` (envoyée uniquement dans l'en-tête `apikey`) ou une clé legacy JWT `eyJ...` (`apikey` + `Authorization: Bearer`).
 
-> **Astuce signature (zéro outil requis)** : lors du tout premier lancement sans `DEBUG_KEYSTORE_BASE64`, le workflow génère automatiquement un keystore debug et l'exporte en tant qu'artifact (`debug-keystore-base64-for-secret`, conservé 1 jour) en bas de la page du run GitHub Actions. Téléchargez ce fichier `.txt`, copiez son contenu dans le secret GitHub `DEBUG_KEYSTORE_BASE64`, et toutes vos prochaines mises à jour auront exactement la même signature !
+> **Astuce signature (zéro outil requis)** :
+> - En mode **`debug`** (par défaut) : sans `DEBUG_KEYSTORE_BASE64`, le workflow génère automatiquement un keystore debug et l'exporte dans l'artifact `debug-keystore-base64-for-secret` (conservé 1 jour). Copiez son contenu dans le secret GitHub `DEBUG_KEYSTORE_BASE64`.
+> - En mode **`release`** : sans `RELEASE_KEYSTORE_BASE64`, le workflow génère automatiquement `my-upload-key.jks` et exporte l'artifact `release-keystore-for-secrets` (conservé 1 jour) contenant les 3 valeurs à copier dans les secrets GitHub (`RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`).
+> Une fois le secret enregistré, toutes vos prochaines mises à jour auront exactement la même signature (installation par-dessus l'ancienne version sans désinstaller).
 
 ## 3. Publier une nouvelle version en 1 clic
 1. Allez dans l'onglet **Actions** de votre dépôt GitHub.
