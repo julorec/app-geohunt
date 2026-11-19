@@ -48,6 +48,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -83,15 +84,30 @@ import com.example.ui.theme.TacticalAmber
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.ln
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
 // Fond cartographique sombre assorti aux tuiles tactiques pendant le chargement
 private val MapPaperFallback = Color(0xFF16222B)
+
+private const val MIN_MAP_ZOOM = 2.5
+private const val MAX_MAP_ZOOM = 20.0
+private val SCALE_BAR_STEPS_METERS = doubleArrayOf(
+    10.0, 20.0, 50.0, 100.0, 200.0, 500.0,
+    1_000.0, 2_000.0, 5_000.0, 10_000.0, 20_000.0, 50_000.0,
+    100_000.0, 200_000.0, 500_000.0, 1_000_000.0, 2_000_000.0, 5_000_000.0
+)
+
+private fun computeDpiTileBasePx(density: Float): Double {
+    // Equilibre optimal netteté / lisibilité pour tuiles 256px (OSM-FR jusqu'au zoom 20)
+    return (165f * density).coerceIn(256f, 420f).toDouble()
+}
 
 private fun normalizeAngleSigned(deg: Float): Float {
     var a = deg % 360f
@@ -198,12 +214,14 @@ fun TacticalMatchMap(
     val latestCenter by rememberUpdatedState(cameraCenter)
     val latestZoom by rememberUpdatedState(zoom)
     val latestRotation by rememberUpdatedState(targetRotationDeg)
+    val latestMapSize by rememberUpdatedState(mapSize)
     val density = LocalDensity.current
+    val tileBasePx = remember(density.density) { computeDpiTileBasePx(density.density) }
 
     fun toScreen(point: GeoPoint): Offset {
         if (mapSize.width == 0 || mapSize.height == 0) return Offset(-1000f, -1000f)
-        val (centerWorldX, centerWorldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom)
-        val (wx, wy) = GeoUtils.latLonToWorldPixel(point, zoom)
+        val (centerWorldX, centerWorldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom, tileBasePx)
+        val (wx, wy) = GeoUtils.latLonToWorldPixel(point, zoom, tileBasePx)
         return worldOffsetToRotatedScreen(
             worldDx = wx - centerWorldX,
             worldDy = wy - centerWorldY,
@@ -219,32 +237,47 @@ fun TacticalMatchMap(
             .background(if (osmTilesEnabled) MapPaperFallback else ObsidianBg)
             .clipToBounds()
             .onSizeChanged { mapSize = it }
-            .pointerInput(Unit) {
-                detectTransformGestures { _, pan, gestureZoom, gestureRotation ->
-                    var currentRot = latestRotation
+            .pointerInput(tileBasePx) {
+                detectTransformGestures { centroid, pan, gestureZoom, gestureRotation ->
+                    val oldZoom = latestZoom
+                    val oldRot = latestRotation
+                    var newRot = oldRot
                     if (abs(gestureRotation) > 0.01f) {
                         autoRotateWithCompass = false
                         isGesturingRotation = true
-                        currentRot += gestureRotation
-                        targetRotationDeg = currentRot
+                        newRot = oldRot + gestureRotation
+                        targetRotationDeg = newRot
                     }
+                    val newZoom = if (gestureZoom != 1f) {
+                        val delta = ln(gestureZoom.toDouble()) / ln(2.0)
+                        (oldZoom + delta).coerceIn(MIN_MAP_ZOOM, MAX_MAP_ZOOM)
+                    } else {
+                        oldZoom
+                    }
+                    if (newZoom != oldZoom) {
+                        zoom = newZoom
+                    }
+
+                    val w = latestMapSize.width.toDouble()
+                    val h = latestMapSize.height.toDouble()
                     if (pan != Offset.Zero) {
                         followPlayer = false
-                        val (worldPanX, worldPanY) = screenDeltaToWorldDelta(
-                            screenDx = pan.x.toDouble(),
-                            screenDy = pan.y.toDouble(),
-                            rotationDeg = currentRot
-                        )
-                        val (cx, cy) = GeoUtils.latLonToWorldPixel(latestCenter, latestZoom)
-                        cameraCenter = GeoUtils.worldPixelToLatLon(
-                            cx - worldPanX,
-                            cy - worldPanY,
-                            latestZoom
-                        )
                     }
-                    if (gestureZoom != 1f) {
-                        val delta = ln(gestureZoom.toDouble()) / ln(2.0)
-                        zoom = (latestZoom + delta).coerceIn(11.5, 18.5)
+                    if (w > 0.0 && h > 0.0 && (pan != Offset.Zero || newZoom != oldZoom || newRot != oldRot)) {
+                        val ox = centroid.x.toDouble() - w / 2.0
+                        val oy = centroid.y.toDouble() - h / 2.0
+                        val (oldCx, oldCy) = GeoUtils.latLonToWorldPixel(latestCenter, oldZoom, tileBasePx)
+                        val (wOx, wOy) = screenDeltaToWorldDelta(ox, oy, oldRot)
+                        val anchor = GeoUtils.worldPixelToLatLon(oldCx + wOx, oldCy + wOy, oldZoom, tileBasePx)
+                        val (anchorNewX, anchorNewY) = GeoUtils.latLonToWorldPixel(anchor, newZoom, tileBasePx)
+                        val (newWOx, newWOy) = screenDeltaToWorldDelta(ox + pan.x.toDouble(), oy + pan.y.toDouble(), newRot)
+                        val updated = GeoUtils.worldPixelToLatLon(
+                            anchorNewX - newWOx,
+                            anchorNewY - newWOy,
+                            newZoom,
+                            tileBasePx
+                        )
+                        cameraCenter = updated.copy(latitude = updated.latitude.coerceIn(-82.0, 82.0))
                     }
                 }
             }
@@ -252,9 +285,9 @@ fun TacticalMatchMap(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val _tickTrigger = tileTick
 
-            val (centerWorldX, centerWorldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom)
+            val (centerWorldX, centerWorldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom, tileBasePx)
             fun toCanvasScreen(point: GeoPoint): Offset {
-                val (wx, wy) = GeoUtils.latLonToWorldPixel(point, zoom)
+                val (wx, wy) = GeoUtils.latLonToWorldPixel(point, zoom, tileBasePx)
                 return worldOffsetToRotatedScreen(
                     worldDx = wx - centerWorldX,
                     worldDy = wy - centerWorldY,
@@ -265,15 +298,16 @@ fun TacticalMatchMap(
             }
 
             fun metersToPx(meters: Double): Float {
-                val mpp = GeoUtils.metersPerPixel(cameraCenter.latitude, zoom)
+                val mpp = GeoUtils.metersPerPixel(cameraCenter.latitude, zoom, tileBasePx)
                 return (meters / mpp).toFloat().coerceAtLeast(1f)
             }
 
-            // 1. Fond de carte OSM style tactique sombre (espaces verts, bâtiments, routes, eau)
+            // 1. Fond de carte HD @2x style tactique sombre (espaces verts, bâtiments, routes, eau)
             drawBaseMap(
                 size = size,
                 cameraCenter = cameraCenter,
                 zoom = zoom,
+                tileBasePx = tileBasePx,
                 rotationDeg = activeRotationDeg,
                 tileManager = tileManager,
                 osmTilesEnabled = osmTilesEnabled
@@ -397,8 +431,8 @@ fun TacticalMatchMap(
             // 5. Position du joueur local : rond bleu façon Google Maps orienté avec la carte
             if (human != null) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val (centerWorldX, centerWorldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom)
-                    val (wx, wy) = GeoUtils.latLonToWorldPixel(human.position, zoom)
+                    val (centerWorldX, centerWorldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom, tileBasePx)
+                    val (wx, wy) = GeoUtils.latLonToWorldPixel(human.position, zoom, tileBasePx)
                     val humanPx = worldOffsetToRotatedScreen(
                         worldDx = wx - centerWorldX,
                         worldDy = wy - centerWorldY,
@@ -406,7 +440,7 @@ fun TacticalMatchMap(
                         screenHeight = size.height,
                         rotationDeg = activeRotationDeg
                     )
-                    val mpp = GeoUtils.metersPerPixel(cameraCenter.latitude, zoom)
+                    val mpp = GeoUtils.metersPerPixel(cameraCenter.latitude, zoom, tileBasePx)
                     val accuracyPx = if (gpsAccuracyMeters != null && gpsAccuracyMeters > 0f) {
                         (gpsAccuracyMeters.toDouble() / mpp).toFloat().coerceIn(18.dp.toPx(), 110.dp.toPx())
                     } else {
@@ -421,15 +455,52 @@ fun TacticalMatchMap(
             }
         }
 
-        // Contrôles de carte en bas à droite : Orientation Boussole/Nord + Recentrer
+        // Barre d'échelle métrique en bas à gauche pour une lecture rapide des distances
+        MapScaleBar(
+            metersPerPixel = GeoUtils.metersPerPixel(cameraCenter.latitude, zoom, tileBasePx),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 14.dp, bottom = 108.dp)
+                .testTag("map_scale_bar")
+        )
+
+        // Contrôles de carte en bas à droite : Zoom +/-, Orientation Boussole/Nord + Recentrer
         val isOffNorth = abs(normalizeAngleSigned(activeRotationDeg)) > 3f
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 14.dp, bottom = 104.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            FilledIconButton(
+                onClick = { zoom = (zoom + 0.9).coerceAtMost(MAX_MAP_ZOOM) },
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = RadarSlate.copy(alpha = 0.94f),
+                    contentColor = TextPrimary
+                ),
+                modifier = Modifier
+                    .size(48.dp)
+                    .border(1.dp, SurfaceBorder, CircleShape)
+                    .testTag("map_zoom_in")
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "Zoom avant")
+            }
+
+            FilledIconButton(
+                onClick = { zoom = (zoom - 0.9).coerceAtLeast(MIN_MAP_ZOOM) },
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = RadarSlate.copy(alpha = 0.94f),
+                    contentColor = TextPrimary
+                ),
+                modifier = Modifier
+                    .size(48.dp)
+                    .border(1.dp, SurfaceBorder, CircleShape)
+                    .testTag("map_zoom_out")
+            ) {
+                Icon(Icons.Default.Remove, contentDescription = "Zoom arrière")
+            }
+
             MapCompassOrientationButton(
                 mapRotationDeg = activeRotationDeg,
                 autoCompassEnabled = autoRotateWithCompass,
@@ -472,6 +543,69 @@ fun TacticalMatchMap(
                     .testTag("map_recenter")
             ) {
                 Icon(Icons.Default.MyLocation, contentDescription = "Recentrer sur ma position")
+            }
+        }
+    }
+}
+
+@Composable
+private fun MapScaleBar(
+    metersPerPixel: Double,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val maxWidthPx = with(density) { 104.dp.toPx() }.toDouble()
+    val chosenMeters = SCALE_BAR_STEPS_METERS.lastOrNull { meters ->
+        meters / metersPerPixel <= maxWidthPx
+    } ?: SCALE_BAR_STEPS_METERS.first()
+    val barWidthDp = with(density) {
+        (chosenMeters / metersPerPixel).toFloat().coerceIn(28f, maxWidthPx.toFloat()).toDp()
+    }
+    val label = if (chosenMeters >= 1000.0) {
+        val km = chosenMeters / 1000.0
+        if (km >= 10.0 || km % 1.0 == 0.0) "${km.roundToInt()} km" else "${"%.1f".format(km)} km"
+    } else {
+        "${chosenMeters.roundToInt()} m"
+    }
+
+    Surface(
+        color = ObsidianBg.copy(alpha = 0.78f),
+        shape = RoundedCornerShape(8.dp),
+        modifier = modifier.border(1.dp, SurfaceBorder.copy(alpha = 0.75f), RoundedCornerShape(8.dp))
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            horizontalAlignment = Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary
+            )
+            Canvas(modifier = Modifier.width(barWidthDp).height(6.dp)) {
+                val strokePx = 1.6.dp.toPx()
+                val yBottom = size.height - strokePx / 2f
+                drawLine(
+                    color = TextPrimary,
+                    start = Offset(0f, yBottom),
+                    end = Offset(size.width, yBottom),
+                    strokeWidth = strokePx,
+                    cap = StrokeCap.Square
+                )
+                drawLine(
+                    color = TextPrimary,
+                    start = Offset(strokePx / 2f, 0f),
+                    end = Offset(strokePx / 2f, yBottom),
+                    strokeWidth = strokePx
+                )
+                drawLine(
+                    color = TextPrimary,
+                    start = Offset(size.width - strokePx / 2f, 0f),
+                    end = Offset(size.width - strokePx / 2f, yBottom),
+                    strokeWidth = strokePx
+                )
             }
         }
     }
@@ -695,43 +829,57 @@ fun PlayBoundaryEditorMap(
     val latestRotation by rememberUpdatedState(targetRotationDeg)
     val latestOnTap by rememberUpdatedState(onMapTap)
     var canvasSize by remember { mutableStateOf(Size.Zero) }
+    val density = LocalDensity.current
+    val tileBasePx = remember(density.density) { computeDpiTileBasePx(density.density) }
 
     Box(modifier = modifier.background(if (osmTilesEnabled) MapPaperFallback else ObsidianBg)) {
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
-                .pointerInput(Unit) {
-                    detectTransformGestures { _, pan, gestureZoom, gestureRotation ->
-                        var currentRot = latestRotation
+                .pointerInput(tileBasePx) {
+                    detectTransformGestures { centroid, pan, gestureZoom, gestureRotation ->
+                        val oldZoom = latestZoom
+                        val oldRot = latestRotation
+                        var newRot = oldRot
                         if (abs(gestureRotation) > 0.01f) {
                             isGesturingRotation = true
-                            currentRot += gestureRotation
-                            targetRotationDeg = currentRot
+                            newRot = oldRot + gestureRotation
+                            targetRotationDeg = newRot
                         }
-                        if (pan != Offset.Zero) {
-                            val (worldPanX, worldPanY) = screenDeltaToWorldDelta(
-                                screenDx = pan.x.toDouble(),
-                                screenDy = pan.y.toDouble(),
-                                rotationDeg = currentRot
-                            )
-                            val (cx, cy) = GeoUtils.latLonToWorldPixel(latestCenter, latestZoom)
-                            cameraCenter = GeoUtils.worldPixelToLatLon(
-                                cx - worldPanX,
-                                cy - worldPanY,
-                                latestZoom
-                            )
-                        }
-                        if (gestureZoom != 1f) {
+                        val newZoom = if (gestureZoom != 1f) {
                             val delta = ln(gestureZoom.toDouble()) / ln(2.0)
-                            zoom = (latestZoom + delta).coerceIn(11.0, 18.5)
+                            (oldZoom + delta).coerceIn(MIN_MAP_ZOOM, MAX_MAP_ZOOM)
+                        } else {
+                            oldZoom
+                        }
+                        if (newZoom != oldZoom) {
+                            zoom = newZoom
+                        }
+                        val w = canvasSize.width.toDouble()
+                        val h = canvasSize.height.toDouble()
+                        if (w > 0.0 && h > 0.0 && (pan != Offset.Zero || newZoom != oldZoom || newRot != oldRot)) {
+                            val ox = centroid.x.toDouble() - w / 2.0
+                            val oy = centroid.y.toDouble() - h / 2.0
+                            val (oldCx, oldCy) = GeoUtils.latLonToWorldPixel(latestCenter, oldZoom, tileBasePx)
+                            val (wOx, wOy) = screenDeltaToWorldDelta(ox, oy, oldRot)
+                            val anchor = GeoUtils.worldPixelToLatLon(oldCx + wOx, oldCy + wOy, oldZoom, tileBasePx)
+                            val (anchorNewX, anchorNewY) = GeoUtils.latLonToWorldPixel(anchor, newZoom, tileBasePx)
+                            val (newWOx, newWOy) = screenDeltaToWorldDelta(ox + pan.x.toDouble(), oy + pan.y.toDouble(), newRot)
+                            val updated = GeoUtils.worldPixelToLatLon(
+                                anchorNewX - newWOx,
+                                anchorNewY - newWOy,
+                                newZoom,
+                                tileBasePx
+                            )
+                            cameraCenter = updated.copy(latitude = updated.latitude.coerceIn(-82.0, 82.0))
                         }
                     }
                 }
-                .pointerInput(Unit) {
+                .pointerInput(tileBasePx) {
                     detectTapGestures { offset ->
                         if (canvasSize.width > 0f && canvasSize.height > 0f) {
-                            val (cx, cy) = GeoUtils.latLonToWorldPixel(latestCenter, latestZoom)
+                            val (cx, cy) = GeoUtils.latLonToWorldPixel(latestCenter, latestZoom, tileBasePx)
                             val (worldDx, worldDy) = screenDeltaToWorldDelta(
                                 screenDx = (offset.x - canvasSize.width / 2.0),
                                 screenDy = (offset.y - canvasSize.height / 2.0),
@@ -741,7 +889,8 @@ fun PlayBoundaryEditorMap(
                                 GeoUtils.worldPixelToLatLon(
                                     cx + worldDx,
                                     cy + worldDy,
-                                    latestZoom
+                                    latestZoom,
+                                    tileBasePx
                                 )
                             )
                         }
@@ -751,9 +900,9 @@ fun PlayBoundaryEditorMap(
             canvasSize = size
             val _tick = tileTick
 
-            val (centerWorldX, centerWorldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom)
+            val (centerWorldX, centerWorldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom, tileBasePx)
             fun toScreen(point: GeoPoint): Offset {
-                val (wx, wy) = GeoUtils.latLonToWorldPixel(point, zoom)
+                val (wx, wy) = GeoUtils.latLonToWorldPixel(point, zoom, tileBasePx)
                 return worldOffsetToRotatedScreen(
                     worldDx = wx - centerWorldX,
                     worldDy = wy - centerWorldY,
@@ -764,11 +913,11 @@ fun PlayBoundaryEditorMap(
             }
 
             fun metersToPx(meters: Double): Float {
-                val mpp = GeoUtils.metersPerPixel(cameraCenter.latitude, zoom)
+                val mpp = GeoUtils.metersPerPixel(cameraCenter.latitude, zoom, tileBasePx)
                 return (meters / mpp).toFloat().coerceAtLeast(1f)
             }
 
-            drawBaseMap(size, cameraCenter, zoom, activeRotationDeg, tileManager, osmTilesEnabled)
+            drawBaseMap(size, cameraCenter, zoom, tileBasePx, activeRotationDeg, tileManager, osmTilesEnabled)
 
             when (boundaryMode) {
                 PlayBoundaryMode.NONE -> {
@@ -841,6 +990,13 @@ fun PlayBoundaryEditorMap(
             }
         }
 
+        MapScaleBar(
+            metersPerPixel = GeoUtils.metersPerPixel(cameraCenter.latitude, zoom, tileBasePx),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(10.dp)
+        )
+
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -859,7 +1015,7 @@ fun PlayBoundaryEditorMap(
                 )
             }
             FilledIconButton(
-                onClick = { zoom = (zoom + 0.6).coerceAtMost(18.5) },
+                onClick = { zoom = (zoom + 0.85).coerceAtMost(MAX_MAP_ZOOM) },
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = ElevatedSlate.copy(alpha = 0.92f),
                     contentColor = TextPrimary
@@ -869,7 +1025,7 @@ fun PlayBoundaryEditorMap(
                 Icon(Icons.Default.Add, contentDescription = "Zoom avant")
             }
             FilledIconButton(
-                onClick = { zoom = (zoom - 0.6).coerceAtLeast(11.0) },
+                onClick = { zoom = (zoom - 0.85).coerceAtLeast(MIN_MAP_ZOOM) },
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = ElevatedSlate.copy(alpha = 0.92f),
                     contentColor = TextPrimary
@@ -886,14 +1042,16 @@ private fun DrawScope.drawBaseMap(
     size: Size,
     cameraCenter: GeoPoint,
     zoom: Double,
+    tileBasePx: Double,
     rotationDeg: Float,
     tileManager: OsmTileManager,
     osmTilesEnabled: Boolean
 ) {
-    val tileZ = floor(zoom).toInt().coerceIn(2, 18)
-    val scaleFactor = Math.pow(2.0, zoom - tileZ).toFloat()
-    val tileDrawSize = (256.0 * scaleFactor).toFloat()
-    val (worldX, worldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom)
+    // Choisit le niveau de tuile le plus fin (jusqu'au zoom 20) pour éviter tout étirement flou
+    val tileZ = floor(zoom + 0.70).toInt().coerceIn(2, 20)
+    val scaleFactor = 2.0.pow(zoom - tileZ)
+    val tileDrawSize = tileBasePx * scaleFactor
+    val (worldX, worldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom, tileBasePx)
     val topLeftWorldX = worldX - size.width / 2.0
     val topLeftWorldY = worldY - size.height / 2.0
     val centerPivot = Offset(size.width / 2f, size.height / 2f)
@@ -938,18 +1096,22 @@ private fun DrawScope.drawBaseMap(
         val maxTileY = floor((worldY + halfDiag) / tileDrawSize).toInt()
 
         for (tx in minTileX..maxTileX) {
+            val x0 = floor(tx * tileDrawSize - topLeftWorldX).toInt()
+            val x1 = ceil((tx + 1) * tileDrawSize - topLeftWorldX).toInt()
+            val dw = (x1 - x0).coerceAtLeast(1)
             for (ty in minTileY..maxTileY) {
-                val bmp = tileManager.getOrRequestTile(tileZ, tx, ty)
-                if (bmp != null) {
-                    val dx = (tx * tileDrawSize - topLeftWorldX).roundToInt()
-                    val dy = (ty * tileDrawSize - topLeftWorldY).roundToInt()
-                    val dw = tileDrawSize.roundToInt() + 1
-                    drawImage(
-                        image = bmp,
-                        dstOffset = IntOffset(dx, dy),
-                        dstSize = IntSize(dw, dw)
-                    )
-                }
+                val lookup = tileManager.getOrRequestTileLookup(tileZ, tx, ty) ?: continue
+                val y0 = floor(ty * tileDrawSize - topLeftWorldY).toInt()
+                val y1 = ceil((ty + 1) * tileDrawSize - topLeftWorldY).toInt()
+                val dh = (y1 - y0).coerceAtLeast(1)
+                drawImage(
+                    image = lookup.bitmap,
+                    srcOffset = lookup.srcOffset,
+                    srcSize = lookup.srcSize,
+                    dstOffset = IntOffset(x0, y0),
+                    dstSize = IntSize(dw, dh),
+                    filterQuality = FilterQuality.High
+                )
             }
         }
     }

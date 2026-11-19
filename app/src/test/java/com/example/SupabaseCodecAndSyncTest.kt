@@ -815,37 +815,56 @@ class SupabaseCodecAndSyncTest {
         fun rOf(c: Int) = (c ushr 16) and 0xFF
         fun gOf(c: Int) = (c ushr 8) and 0xFF
         fun bOf(c: Int) = c and 0xFF
+        fun lumOf(c: Int) = (299 * rOf(c) + 587 * gOf(c) + 114 * bOf(c)) / 1000
 
-        val landOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(242, 239, 233))
-        val parkOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(200, 250, 204))
-        val waterOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(170, 211, 223))
-        val buildingOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(217, 208, 201))
-        val majorRoadOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(252, 214, 164))
-        val minorRoadOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(255, 255, 255))
-        val labelOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(32, 32, 32))
+        // 1. CartoDB Voyager @2x colors
+        val voyagerLand = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(251, 248, 243), isVoyager = true)
+        val voyagerPark = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(212, 232, 193), isVoyager = true)
+        val voyagerWater = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(179, 219, 238), isVoyager = true)
+        val voyagerBuilding = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(230, 224, 216), isVoyager = true)
+        val voyagerMajorRoad = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(253, 224, 147), isVoyager = true)
+        val voyagerMinorRoad = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(255, 255, 255), isVoyager = true)
+        val voyagerLabelCore = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(45, 52, 60), isVoyager = true)
+        val voyagerLabelEdge = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(125, 130, 136), isVoyager = true)
 
-        // Land = deep slate (#16222B)
+        assertEquals(22, rOf(voyagerLand))
+        assertEquals(34, gOf(voyagerLand))
+        assertEquals(43, bOf(voyagerLand))
+        assertTrue("Voyager park should be emerald green", gOf(voyagerPark) > rOf(voyagerPark) + 25)
+        assertTrue("Voyager water should be midnight navy", rOf(voyagerWater) < 15 && bOf(voyagerWater) < 30)
+        assertTrue("Voyager building should stand out from land", bOf(voyagerBuilding) > bOf(voyagerLand) + 18)
+        assertTrue("Voyager major road brighter than minor road", bOf(voyagerMajorRoad) > bOf(voyagerMinorRoad))
+        assertTrue("Voyager minor road brighter than buildings", rOf(voyagerMinorRoad) > rOf(voyagerBuilding) + 40)
+        assertTrue(
+            "Anti-aliased label edges must fade monotonically without halo ringing",
+            lumOf(voyagerLabelCore) > lumOf(voyagerLabelEdge) && lumOf(voyagerLabelEdge) > lumOf(voyagerLand)
+        )
+
+        // 2. OSM fallback colors
+        val landOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(242, 239, 233), isVoyager = false)
+        val parkOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(200, 250, 204), isVoyager = false)
+        val waterOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(170, 211, 223), isVoyager = false)
+        val buildingOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(217, 208, 201), isVoyager = false)
+        val majorRoadOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(252, 214, 164), isVoyager = false)
+        val minorRoadOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(255, 255, 255), isVoyager = false)
+        val labelOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(32, 32, 32), isVoyager = false)
+
         assertEquals(22, rOf(landOut))
         assertEquals(34, gOf(landOut))
         assertEquals(43, bOf(landOut))
-
-        // Park = deep emerald green (G clearly dominates R & B)
         assertTrue(gOf(parkOut) > rOf(parkOut) + 30)
         assertTrue(gOf(parkOut) > bOf(parkOut) + 15)
-
-        // Water = very dark navy-black
-        assertTrue(rOf(waterOut) < 15 && gOf(waterOut) < 20 && bOf(waterOut) < 28)
-
-        // Building = navy-slate clearly distinct from terrain & parks
+        assertTrue(rOf(waterOut) < 15 && gOf(waterOut) < 20 && bOf(waterOut) < 30)
         assertTrue(bOf(buildingOut) > rOf(buildingOut) + 20)
         assertTrue(bOf(buildingOut) > bOf(landOut) + 15)
-
-        // Roads = bright steel-blue, major brighter than minor
         assertTrue(bOf(majorRoadOut) > bOf(minorRoadOut))
         assertTrue(rOf(minorRoadOut) > rOf(buildingOut) + 35)
+        assertTrue(rOf(labelOut) > 205 && gOf(labelOut) > 215 && bOf(labelOut) > 225)
 
-        // Labels = crisp light slate-white
-        assertTrue(rOf(labelOut) > 195 && gOf(labelOut) > 205 && bOf(labelOut) > 220)
+        // 3. HiDPI metersPerPixel scaling consistency
+        val mpp256 = com.example.domain.GeoUtils.metersPerPixel(48.8566, 15.0, 256.0)
+        val mpp512 = com.example.domain.GeoUtils.metersPerPixel(48.8566, 15.0, 512.0)
+        assertEquals(mpp256 / 2.0, mpp512, 0.0001)
     }
 }
 

@@ -65,8 +65,8 @@ object GeoUtils {
         return offsetPoint(current, stepMeters, bearing)
     }
 
-    fun metersPerPixel(latitude: Double, zoom: Double): Double {
-        return 156543.03392 * cos(Math.toRadians(latitude)) / 2.0.pow(zoom)
+    fun metersPerPixel(latitude: Double, zoom: Double, tileSize: Double = 256.0): Double {
+        return (40_075_016.68557849 * cos(Math.toRadians(latitude))) / (tileSize * 2.0.pow(zoom))
     }
 
     fun latLonToWorldPixel(point: GeoPoint, zoom: Double, tileSize: Double = 256.0): Pair<Double, Double> {

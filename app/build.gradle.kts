@@ -18,8 +18,8 @@ android {
     targetSdk = 36
 
     // Numéro de build logique local (à incrémenter à chaque nouvelle version générée ici)
-    val localAppVersionCode = 5
-    val localAppVersionName = "1.5"
+    val localAppVersionCode = 7
+    val localAppVersionName = "1.7"
     val gradleBuildEpochSec = System.currentTimeMillis() / 1000L
 
     val effectiveAppVersionCode =
