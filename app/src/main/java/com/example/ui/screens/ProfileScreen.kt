@@ -480,7 +480,7 @@ fun ProfileScreen(
                                 )
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        text = "Version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                                        text = "Version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.APP_VERSION_CODE})",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = TextPrimary
                                     )

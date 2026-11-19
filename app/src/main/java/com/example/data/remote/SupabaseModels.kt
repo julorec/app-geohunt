@@ -86,7 +86,8 @@ data class AppReleaseInfo(
     val minSupportedVersionCode: Int,
     val latestVersionName: String,
     val releaseNotes: String,
-    val downloadUrl: String
+    val downloadUrl: String,
+    val updatedAtEpochSec: Long = 0L
 )
 
 sealed interface AppUpdateStatus {

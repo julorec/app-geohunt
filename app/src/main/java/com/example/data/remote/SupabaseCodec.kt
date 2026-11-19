@@ -402,6 +402,39 @@ object SupabaseCodec {
         return "$cleanBase/storage/v1/object/public/$cleanBucket/$encodedPath"
     }
 
+    private val isoTimestampRegex = Regex(
+        """^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|([+-])(\d{2}):?(\d{2}))?$"""
+    )
+
+    fun parseIsoTimestampToEpochSec(raw: String?): Long {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isBlank()) return 0L
+        val match = isoTimestampRegex.matchEntire(trimmed) ?: return 0L
+        return runCatching {
+            val year = match.groupValues[1].toInt()
+            val month = match.groupValues[2].toInt() - 1
+            val day = match.groupValues[3].toInt()
+            val hour = match.groupValues[4].toInt()
+            val minute = match.groupValues[5].toInt()
+            val second = match.groupValues[6].toInt()
+            val sign = match.groupValues[7]
+            val offsetH = match.groupValues[8].toIntOrNull() ?: 0
+            val offsetM = match.groupValues[9].toIntOrNull() ?: 0
+
+            val cal = java.util.GregorianCalendar(java.util.TimeZone.getTimeZone("UTC")).apply {
+                isLenient = false
+                set(year, month, day, hour, minute, second)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }
+            var epochSec = cal.timeInMillis / 1000L
+            if (sign == "+" || sign == "-") {
+                val offsetSec = (offsetH * 3600L) + (offsetM * 60L)
+                epochSec = if (sign == "+") epochSec - offsetSec else epochSec + offsetSec
+            }
+            epochSec.coerceAtLeast(0L)
+        }.getOrDefault(0L)
+    }
+
     fun decodeAppReleaseInfo(json: String, supabaseBaseUrl: String): AppReleaseInfo? {
         val trimmed = json.trim()
         if (trimmed.isBlank()) return null
@@ -413,15 +446,23 @@ object SupabaseCodec {
             }
         }.getOrNull() ?: return null
 
-        val latestCode = obj.optInt("latest_version_code", 0)
-        val minCode = obj.optInt("min_supported_version_code", 0)
-        if (latestCode <= 0 && minCode <= 0) return null
+        val hasLatest = obj.has("latest_version_code") && !obj.isNull("latest_version_code")
+        val hasMin = obj.has("min_supported_version_code") && !obj.isNull("min_supported_version_code")
+        if (!hasLatest && !hasMin) return null
 
-        val versionName = obj.optString("latest_version_name", "").ifBlank { "1.0" }
+        val latestCode = obj.optInt("latest_version_code", 0)
+        val minCode = obj.optInt("min_supported_version_code", -1)
+        if (latestCode < 0) return null
+
+        val versionName = obj.optString("latest_version_name", "").ifBlank {
+            if (latestCode == 0) "0.0" else "1.$latestCode"
+        }
         val notes = obj.optString("release_notes", "").trim()
         val explicitUrl = if (obj.isNull("download_url")) "" else obj.optString("download_url", "").trim()
         val bucket = obj.optString("storage_bucket", "app-releases").ifBlank { "app-releases" }
         val storagePath = if (obj.isNull("storage_path")) "" else obj.optString("storage_path", "").trim()
+        val updatedAtRaw = if (obj.isNull("updated_at")) "" else obj.optString("updated_at", "").trim()
+        val updatedAtEpochSec = parseIsoTimestampToEpochSec(updatedAtRaw)
 
         val resolvedUrl = when {
             explicitUrl.startsWith("https://", ignoreCase = true) ||
@@ -432,15 +473,41 @@ object SupabaseCodec {
 
         return AppReleaseInfo(
             latestVersionCode = maxOf(latestCode, minCode),
-            minSupportedVersionCode = minCode.coerceAtLeast(1),
+            minSupportedVersionCode = minCode.coerceAtLeast(-1),
             latestVersionName = versionName,
             releaseNotes = notes,
-            downloadUrl = resolvedUrl
+            downloadUrl = resolvedUrl,
+            updatedAtEpochSec = updatedAtEpochSec
         )
     }
 
-    fun evaluateAppUpdateStatus(currentVersionCode: Int, release: AppReleaseInfo?): AppUpdateStatus {
+    fun evaluateAppUpdateStatus(
+        currentVersionCode: Int,
+        release: AppReleaseInfo?,
+        currentReleaseTimestampSec: Long = 0L
+    ): AppUpdateStatus {
         if (release == null) return AppUpdateStatus.UpToDate
+        val hasTimestamps = currentReleaseTimestampSec > 0L && release.updatedAtEpochSec > 0L
+
+        if (hasTimestamps) {
+            // L'application locale (ex. émulateur compilé après la dernière release serveur) est plus récente
+            if (release.updatedAtEpochSec < currentReleaseTimestampSec - 30L) {
+                return AppUpdateStatus.UpToDate
+            }
+
+            // Une nouvelle publication serveur a eu lieu après ce build (même si version_code a été réinitialisé à 0)
+            if (release.updatedAtEpochSec > currentReleaseTimestampSec + 5L) {
+                val forceBlocked = currentVersionCode < release.minSupportedVersionCode ||
+                    (release.minSupportedVersionCode >= release.latestVersionCode &&
+                        currentVersionCode > release.latestVersionCode)
+                return if (forceBlocked) {
+                    AppUpdateStatus.RequiredBlocked(release)
+                } else {
+                    AppUpdateStatus.OptionalAvailable(release)
+                }
+            }
+        }
+
         return when {
             currentVersionCode < release.minSupportedVersionCode -> AppUpdateStatus.RequiredBlocked(release)
             currentVersionCode < release.latestVersionCode -> AppUpdateStatus.OptionalAvailable(release)
@@ -448,3 +515,4 @@ object SupabaseCodec {
         }
     }
 }
+

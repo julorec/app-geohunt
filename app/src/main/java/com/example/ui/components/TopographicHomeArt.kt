@@ -33,6 +33,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -49,6 +51,7 @@ import com.example.R
 import com.example.hardware.GpsReading
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.RadarSlate
 import com.example.ui.theme.RunnerEmerald
 import com.example.ui.theme.SurfaceBorder
 import com.example.ui.theme.TacticalAmber
@@ -57,71 +60,34 @@ import com.example.ui.theme.TextSecondary
 import java.util.Locale
 import kotlin.math.abs
 
+// Softens and desaturates the topographic illustration into a calm, matte non-neon tone
+private val MatteTopoFilter = ColorFilter.colorMatrix(
+    ColorMatrix().apply { setToSaturation(0.38f) }
+)
+
 /**
- * Subtle full-screen topographic backdrop with ultra-fine procedural elevation contour arcs
- * and a calm ambient radial glow that anchors the minimalist cartographic atmosphere.
+ * Clean matte charcoal backdrop with ultra-subtle neutral topographic hairlines
+ * (no neon halos or saturated background glows).
  */
 @Composable
 fun TopographicScreenBackdrop(
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier.fillMaxSize()) {
-        // Soft ambient top-right emerald atmosphere
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    RunnerEmerald.copy(alpha = 0.06f),
-                    Color.Transparent
-                ),
-                center = Offset(size.width * 0.88f, size.height * 0.08f),
-                radius = size.width * 0.85f
-            )
-        )
-
-        // Subtle warm bottom-left depth balance
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    TacticalAmber.copy(alpha = 0.03f),
-                    Color.Transparent
-                ),
-                center = Offset(size.width * 0.12f, size.height * 0.92f),
-                radius = size.width * 0.7f
-            )
-        )
-
-        // Hairline topographic contour curves along top-right & bottom-left
         val contourStroke = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
-        for (i in 0 until 4) {
-            val offsetY = size.height * (0.04f + i * 0.035f)
-            val path = Path().apply {
-                moveTo(size.width * 0.35f, -20f + offsetY * 0.3f)
-                cubicTo(
-                    size.width * 0.56f, offsetY * 1.15f,
-                    size.width * 0.78f, offsetY * 0.55f,
-                    size.width * 1.05f, offsetY * 1.45f
-                )
-            }
-            drawPath(
-                path = path,
-                color = SurfaceBorder.copy(alpha = 0.24f - i * 0.04f),
-                style = contourStroke
-            )
-        }
-
         for (i in 0 until 3) {
-            val baseY = size.height * (0.80f + i * 0.055f)
+            val offsetY = size.height * (0.05f + i * 0.04f)
             val path = Path().apply {
-                moveTo(-20f, baseY)
+                moveTo(size.width * 0.42f, -20f + offsetY * 0.25f)
                 cubicTo(
-                    size.width * 0.28f, baseY - size.height * 0.04f,
-                    size.width * 0.52f, baseY + size.height * 0.05f,
-                    size.width * 0.82f, size.height + 24f
+                    size.width * 0.62f, offsetY * 1.1f,
+                    size.width * 0.80f, offsetY * 0.55f,
+                    size.width * 1.05f, offsetY * 1.35f
                 )
             }
             drawPath(
                 path = path,
-                color = SurfaceBorder.copy(alpha = 0.16f - i * 0.03f),
+                color = SurfaceBorder.copy(alpha = 0.18f - i * 0.04f),
                 style = contourStroke
             )
         }
@@ -129,8 +95,8 @@ fun TopographicScreenBackdrop(
 }
 
 /**
- * Editorial minimalist topographic hero banner with the bespoke matte map illustration
- * and a refined low-opacity animated radar sweep + expanding sonar pulse overlay.
+ * Understated minimalist topographic hero banner with desaturated matte map art
+ * and a subtle, low-contrast radar sweep overlay.
  */
 @Composable
 fun ManhuntTopoHeroBanner(
@@ -143,7 +109,7 @@ fun ManhuntTopoHeroBanner(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 7500, easing = LinearEasing),
+            animation = tween(durationMillis = 9000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "radar_sweep_angle"
@@ -152,19 +118,10 @@ fun ManhuntTopoHeroBanner(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, easing = LinearEasing),
+            animation = tween(durationMillis = 4200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "radar_sonar_pulse"
-    )
-    val dotAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "sector_dot_alpha"
     )
 
     val sectorPrefix = if (isOnline) {
@@ -174,46 +131,39 @@ fun ManhuntTopoHeroBanner(
     }
     val sectorDetail = liveGps?.let { formatCompactCoords(it.point.latitude, it.point.longitude) }
         ?: if (isOnline) "EN LIGNE" else "SYNCHRO"
-    val accent = if (isOnline) RunnerEmerald else TacticalAmber
+    val statusDotColor = if (isOnline) RunnerEmerald else TacticalAmber
+    val radarInk = Color(0xFF8FA69A)
 
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(22.dp)
     Surface(
-        color = ObsidianBg,
+        color = RadarSlate,
         shape = shape,
         modifier = modifier
             .fillMaxWidth()
-            .height(192.dp)
-            .border(
-                width = 1.dp,
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        accent.copy(alpha = 0.35f),
-                        SurfaceBorder.copy(alpha = 0.85f),
-                        SurfaceBorder.copy(alpha = 0.45f)
-                    )
-                ),
-                shape = shape
-            )
+            .height(176.dp)
+            .border(width = 1.dp, color = SurfaceBorder, shape = shape)
             .clip(shape)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // 1. Bespoke matte topographic map artwork
+            // 1. Desaturated matte topographic map illustration
             Image(
                 painter = painterResource(id = R.drawable.img_home_topo_hero),
                 contentDescription = stringResource(R.string.home_hero_description),
                 contentScale = ContentScale.Crop,
+                colorFilter = MatteTopoFilter,
+                alpha = 0.72f,
                 modifier = Modifier.fillMaxSize()
             )
 
-            // 2. Smooth directional scrim for crisp foreground legibility on the left & bottom
+            // 2. Calm charcoal readability scrim
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.horizontalGradient(
-                            0.0f to ObsidianBg.copy(alpha = 0.90f),
-                            0.48f to ObsidianBg.copy(alpha = 0.62f),
-                            1.0f to ObsidianBg.copy(alpha = 0.20f)
+                            0.0f to ObsidianBg.copy(alpha = 0.92f),
+                            0.55f to ObsidianBg.copy(alpha = 0.68f),
+                            1.0f to ObsidianBg.copy(alpha = 0.30f)
                         )
                     )
             )
@@ -223,77 +173,75 @@ fun ManhuntTopoHeroBanner(
                     .background(
                         Brush.verticalGradient(
                             0.0f to Color.Transparent,
-                            0.55f to ObsidianBg.copy(alpha = 0.25f),
-                            1.0f to ObsidianBg.copy(alpha = 0.86f)
+                            0.60f to ObsidianBg.copy(alpha = 0.25f),
+                            1.0f to ObsidianBg.copy(alpha = 0.85f)
                         )
                     )
             )
 
-            // 3. Subtle animated precision radar overlay anchored on the right third
+            // 3. Subtle low-contrast cartographic radar sweep on the right
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val center = Offset(size.width * 0.79f, size.height * 0.48f)
-                val maxRadius = size.height * 0.44f
+                val center = Offset(size.width * 0.80f, size.height * 0.50f)
+                val maxRadius = size.height * 0.42f
                 val hairline = 1.dp.toPx()
 
-                // Concentric precision rings
                 val dashedStroke = Stroke(
                     width = hairline,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 6f), 0f)
                 )
                 drawCircle(
-                    color = accent.copy(alpha = 0.14f),
+                    color = radarInk.copy(alpha = 0.14f),
                     radius = maxRadius,
                     center = center,
                     style = Stroke(width = hairline)
                 )
                 drawCircle(
-                    color = accent.copy(alpha = 0.18f),
-                    radius = maxRadius * 0.64f,
+                    color = radarInk.copy(alpha = 0.16f),
+                    radius = maxRadius * 0.62f,
                     center = center,
                     style = dashedStroke
                 )
                 drawCircle(
-                    color = accent.copy(alpha = 0.22f),
-                    radius = maxRadius * 0.30f,
+                    color = radarInk.copy(alpha = 0.18f),
+                    radius = maxRadius * 0.28f,
                     center = center,
                     style = Stroke(width = hairline)
                 )
 
-                // Hairline crosshair axes
-                val axisReach = maxRadius * 1.12f
+                val axisReach = maxRadius * 1.10f
                 drawLine(
-                    color = accent.copy(alpha = 0.12f),
+                    color = radarInk.copy(alpha = 0.10f),
                     start = Offset(center.x - axisReach, center.y),
                     end = Offset(center.x + axisReach, center.y),
                     strokeWidth = hairline
                 )
                 drawLine(
-                    color = accent.copy(alpha = 0.12f),
+                    color = radarInk.copy(alpha = 0.10f),
                     start = Offset(center.x, center.y - axisReach),
                     end = Offset(center.x, center.y + axisReach),
                     strokeWidth = hairline
                 )
 
-                // Expanding gentle sonar ripple
+                // Soft muted ripple
                 val rippleRadius = maxRadius * (0.14f + sonarProgress * 0.86f)
-                val rippleAlpha = (1f - sonarProgress) * 0.30f
+                val rippleAlpha = (1f - sonarProgress) * 0.18f
                 drawCircle(
-                    color = accent.copy(alpha = rippleAlpha),
+                    color = radarInk.copy(alpha = rippleAlpha),
                     radius = rippleRadius,
                     center = center,
-                    style = Stroke(width = 1.4.dp.toPx())
+                    style = Stroke(width = 1.1.dp.toPx())
                 )
 
-                // Slow rotating radar sweep sector
+                // Restrained slow sweep
                 rotate(degrees = sweepAngle, pivot = center) {
                     val topLeft = Offset(center.x - maxRadius, center.y - maxRadius)
                     val arcSize = Size(maxRadius * 2f, maxRadius * 2f)
                     drawArc(
                         brush = Brush.sweepGradient(
                             0.0f to Color.Transparent,
-                            0.82f to Color.Transparent,
-                            0.96f to accent.copy(alpha = 0.14f),
-                            1.0f to accent.copy(alpha = 0.34f),
+                            0.84f to Color.Transparent,
+                            0.96f to radarInk.copy(alpha = 0.08f),
+                            1.0f to radarInk.copy(alpha = 0.18f),
                             center = center
                         ),
                         startAngle = 0f,
@@ -302,48 +250,42 @@ fun ManhuntTopoHeroBanner(
                         topLeft = topLeft,
                         size = arcSize
                     )
-                    // Leading crisp sweep needle
                     drawLine(
-                        color = accent.copy(alpha = 0.48f),
+                        color = radarInk.copy(alpha = 0.26f),
                         start = center,
                         end = Offset(center.x + maxRadius, center.y),
-                        strokeWidth = 1.2.dp.toPx(),
+                        strokeWidth = 1.dp.toPx(),
                         cap = StrokeCap.Round
                     )
                 }
 
-                // Center target node
+                // Minimalist center pin
                 drawCircle(
-                    color = accent.copy(alpha = 0.28f),
-                    radius = 6.dp.toPx(),
-                    center = center
-                )
-                drawCircle(
-                    color = accent,
-                    radius = 2.8.dp.toPx(),
+                    color = statusDotColor.copy(alpha = 0.78f),
+                    radius = 2.6.dp.toPx(),
                     center = center
                 )
             }
 
-            // 4. Editorial foreground brand anchor (bottom-left)
+            // 4. Clean editorial brand block (bottom-left)
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .fillMaxWidth(0.74f)
+                    .fillMaxWidth(0.76f)
                     .padding(horizontal = 20.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Surface(
-                    color = ObsidianBg.copy(alpha = 0.72f),
-                    shape = RoundedCornerShape(10.dp),
+                    color = ObsidianBg.copy(alpha = 0.78f),
+                    shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.border(
                         width = 1.dp,
-                        color = accent.copy(alpha = 0.32f),
-                        shape = RoundedCornerShape(10.dp)
+                        color = SurfaceBorder.copy(alpha = 0.9f),
+                        shape = RoundedCornerShape(8.dp)
                     )
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -351,16 +293,16 @@ fun ManhuntTopoHeroBanner(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(accent.copy(alpha = dotAlpha))
+                                .background(statusDotColor)
                         )
                         Text(
                             text = "$sectorPrefix • $sectorDetail",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = MonoFontFamily,
-                                letterSpacing = 0.6.sp,
-                                fontWeight = FontWeight.SemiBold
+                                letterSpacing = 0.4.sp,
+                                fontWeight = FontWeight.Medium
                             ),
-                            color = accent,
+                            color = TextSecondary,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
@@ -372,7 +314,7 @@ fun ManhuntTopoHeroBanner(
                     text = stringResource(R.string.home_brand_title),
                     style = MaterialTheme.typography.displaySmall.copy(
                         fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.6).sp
+                        letterSpacing = (-0.5).sp
                     ),
                     color = TextPrimary,
                     maxLines = 1

@@ -178,8 +178,9 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         try {
             val release = supabaseService.fetchLatestAppRelease().getOrNull()
             _appUpdateStatus.value = SupabaseCodec.evaluateAppUpdateStatus(
-                currentVersionCode = BuildConfig.VERSION_CODE,
-                release = release
+                currentVersionCode = BuildConfig.APP_VERSION_CODE,
+                release = release,
+                currentReleaseTimestampSec = BuildConfig.RELEASE_TIMESTAMP_SEC
             )
         } finally {
             _isCheckingUpdate.value = false

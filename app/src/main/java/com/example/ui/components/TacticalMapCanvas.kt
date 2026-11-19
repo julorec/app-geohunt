@@ -1,14 +1,17 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -31,24 +35,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -71,23 +77,76 @@ import com.example.ui.theme.HunterCrimson
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.RadarSlate
 import com.example.ui.theme.RunnerEmerald
+import com.example.ui.theme.RunnerEmeraldContainer
 import com.example.ui.theme.SurfaceBorder
 import com.example.ui.theme.TacticalAmber
 import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
-private val NightOpsTileMatrix = ColorFilter.colorMatrix(
-    ColorMatrix(
-        floatArrayOf(
-            -0.55f, -0.35f, -0.25f, 0f, 235f,
-            -0.30f, -0.50f, -0.25f, 0f, 240f,
-            -0.20f, -0.30f, -0.45f, 0f, 250f,
-            0f, 0f, 0f, 0.92f, 0f
+// Fond cartographique sombre assorti aux tuiles tactiques pendant le chargement
+private val MapPaperFallback = Color(0xFF16222B)
+
+private fun normalizeAngleSigned(deg: Float): Float {
+    var a = deg % 360f
+    if (a > 180f) a -= 360f
+    if (a < -180f) a += 360f
+    return a
+}
+
+private fun shortestAngleDelta(fromDeg: Float, toDeg: Float): Float {
+    return normalizeAngleSigned(toDeg - fromDeg)
+}
+
+/**
+ * Projects a geographic point to screen pixels accounting for map rotation around screen center.
+ */
+private fun worldOffsetToRotatedScreen(
+    worldDx: Double,
+    worldDy: Double,
+    screenWidth: Float,
+    screenHeight: Float,
+    rotationDeg: Float
+): Offset {
+    if (rotationDeg == 0f) {
+        return Offset(
+            x = (screenWidth / 2f + worldDx).toFloat(),
+            y = (screenHeight / 2f + worldDy).toFloat()
         )
+    }
+    val rad = Math.toRadians(rotationDeg.toDouble())
+    val c = cos(rad)
+    val s = sin(rad)
+    val rx = worldDx * c - worldDy * s
+    val ry = worldDx * s + worldDy * c
+    return Offset(
+        x = (screenWidth / 2f + rx).toFloat(),
+        y = (screenHeight / 2f + ry).toFloat()
     )
-)
+}
+
+/**
+ * Converts a screen-space vector (delta or offset from screen center) back into unrotated world pixels.
+ */
+private fun screenDeltaToWorldDelta(
+    screenDx: Double,
+    screenDy: Double,
+    rotationDeg: Float
+): Pair<Double, Double> {
+    if (rotationDeg == 0f) return screenDx to screenDy
+    val rad = Math.toRadians(rotationDeg.toDouble())
+    val c = cos(rad)
+    val s = sin(rad)
+    val wx = screenDx * c + screenDy * s
+    val wy = -screenDx * s + screenDy * c
+    return wx to wy
+}
 
 @Composable
 fun TacticalMatchMap(
@@ -105,40 +164,81 @@ fun TacticalMatchMap(
     var zoom by remember { mutableDoubleStateOf(15.6) }
     var mapSize by remember { mutableStateOf(IntSize.Zero) }
 
+    // Map orientation: supports free 2-finger rotation + automatic Compass (Heading-Up) mode
+    var autoRotateWithCompass by remember { mutableStateOf(false) }
+    var targetRotationDeg by remember { mutableFloatStateOf(0f) }
+    var isGesturingRotation by remember { mutableStateOf(false) }
+
     LaunchedEffect(human?.position, followPlayer) {
         if (followPlayer && human != null) {
             cameraCenter = human.position
         }
     }
 
+    LaunchedEffect(compassHeadingDeg, autoRotateWithCompass) {
+        if (autoRotateWithCompass) {
+            val desired = -compassHeadingDeg.toFloat()
+            val delta = shortestAngleDelta(targetRotationDeg, desired)
+            if (abs(delta) > 0.6f) {
+                targetRotationDeg += delta
+            }
+        }
+    }
+
+    val animatedRotationDeg by animateFloatAsState(
+        targetValue = targetRotationDeg,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "match_map_rotation"
+    )
+    val activeRotationDeg = if (isGesturingRotation) targetRotationDeg else animatedRotationDeg
+
     val latestCenter by rememberUpdatedState(cameraCenter)
     val latestZoom by rememberUpdatedState(zoom)
+    val latestRotation by rememberUpdatedState(targetRotationDeg)
     val density = LocalDensity.current
 
     fun toScreen(point: GeoPoint): Offset {
         if (mapSize.width == 0 || mapSize.height == 0) return Offset(-1000f, -1000f)
         val (centerWorldX, centerWorldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom)
         val (wx, wy) = GeoUtils.latLonToWorldPixel(point, zoom)
-        return Offset(
-            x = (mapSize.width / 2f + (wx - centerWorldX)).toFloat(),
-            y = (mapSize.height / 2f + (wy - centerWorldY)).toFloat()
+        return worldOffsetToRotatedScreen(
+            worldDx = wx - centerWorldX,
+            worldDy = wy - centerWorldY,
+            screenWidth = mapSize.width.toFloat(),
+            screenHeight = mapSize.height.toFloat(),
+            rotationDeg = activeRotationDeg
         )
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianBg)
+            .background(if (osmTilesEnabled) MapPaperFallback else ObsidianBg)
             .clipToBounds()
             .onSizeChanged { mapSize = it }
             .pointerInput(Unit) {
-                detectTransformGestures { _, pan, gestureZoom, _ ->
+                detectTransformGestures { _, pan, gestureZoom, gestureRotation ->
+                    var currentRot = latestRotation
+                    if (abs(gestureRotation) > 0.01f) {
+                        autoRotateWithCompass = false
+                        isGesturingRotation = true
+                        currentRot += gestureRotation
+                        targetRotationDeg = currentRot
+                    }
                     if (pan != Offset.Zero) {
                         followPlayer = false
+                        val (worldPanX, worldPanY) = screenDeltaToWorldDelta(
+                            screenDx = pan.x.toDouble(),
+                            screenDy = pan.y.toDouble(),
+                            rotationDeg = currentRot
+                        )
                         val (cx, cy) = GeoUtils.latLonToWorldPixel(latestCenter, latestZoom)
                         cameraCenter = GeoUtils.worldPixelToLatLon(
-                            cx - pan.x.toDouble(),
-                            cy - pan.y.toDouble(),
+                            cx - worldPanX,
+                            cy - worldPanY,
                             latestZoom
                         )
                     }
@@ -155,9 +255,12 @@ fun TacticalMatchMap(
             val (centerWorldX, centerWorldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom)
             fun toCanvasScreen(point: GeoPoint): Offset {
                 val (wx, wy) = GeoUtils.latLonToWorldPixel(point, zoom)
-                return Offset(
-                    x = (size.width / 2f + (wx - centerWorldX)).toFloat(),
-                    y = (size.height / 2f + (wy - centerWorldY)).toFloat()
+                return worldOffsetToRotatedScreen(
+                    worldDx = wx - centerWorldX,
+                    worldDy = wy - centerWorldY,
+                    screenWidth = size.width,
+                    screenHeight = size.height,
+                    rotationDeg = activeRotationDeg
                 )
             }
 
@@ -166,16 +269,17 @@ fun TacticalMatchMap(
                 return (meters / mpp).toFloat().coerceAtLeast(1f)
             }
 
-            // 1. Fond de carte OSM ou grille sobre
+            // 1. Fond de carte OSM style tactique sombre (espaces verts, bâtiments, routes, eau)
             drawBaseMap(
                 size = size,
                 cameraCenter = cameraCenter,
                 zoom = zoom,
+                rotationDeg = activeRotationDeg,
                 tileManager = tileManager,
                 osmTilesEnabled = osmTilesEnabled
             )
 
-            // 2. Limite de zone (si définie)
+            // 2. Limite de zone (halo contrasté pour parfaite lisibilité sur fond coloré)
             when (matchState.config.boundaryMode) {
                 PlayBoundaryMode.NONE -> Unit
                 PlayBoundaryMode.CIRCLE -> {
@@ -183,12 +287,18 @@ fun TacticalMatchMap(
                     val zoneRadiusPx = metersToPx(matchState.currentZoneRadiusMeters)
 
                     drawCircle(
-                        color = RunnerEmerald.copy(alpha = 0.06f),
+                        color = RunnerEmerald.copy(alpha = 0.08f),
                         radius = zoneRadiusPx,
                         center = zoneCenterPx
                     )
                     drawCircle(
-                        color = RunnerEmerald.copy(alpha = 0.85f),
+                        color = ObsidianBg.copy(alpha = 0.45f),
+                        radius = zoneRadiusPx,
+                        center = zoneCenterPx,
+                        style = Stroke(width = 5.5.dp.toPx())
+                    )
+                    drawCircle(
+                        color = RunnerEmerald,
                         radius = zoneRadiusPx,
                         center = zoneCenterPx,
                         style = Stroke(width = 3.dp.toPx())
@@ -197,11 +307,20 @@ fun TacticalMatchMap(
                     if (matchState.config.shrinkingZoneEnabled && matchState.nextZoneRadiusMeters < matchState.currentZoneRadiusMeters - 5.0) {
                         val nextPx = metersToPx(matchState.nextZoneRadiusMeters)
                         drawCircle(
-                            color = TacticalAmber.copy(alpha = 0.65f),
+                            color = ObsidianBg.copy(alpha = 0.45f),
                             radius = nextPx,
                             center = zoneCenterPx,
                             style = Stroke(
-                                width = 1.8.dp.toPx(),
+                                width = 3.6.dp.toPx(),
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 12f), 0f)
+                            )
+                        )
+                        drawCircle(
+                            color = TacticalAmber,
+                            radius = nextPx,
+                            center = zoneCenterPx,
+                            style = Stroke(
+                                width = 2.dp.toPx(),
                                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 12f), 0f)
                             )
                         )
@@ -216,10 +335,15 @@ fun TacticalMatchMap(
                             if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
                         }
                         path.close()
-                        drawPath(path = path, color = RunnerEmerald.copy(alpha = 0.08f), style = Fill)
+                        drawPath(path = path, color = RunnerEmerald.copy(alpha = 0.10f), style = Fill)
                         drawPath(
                             path = path,
-                            color = RunnerEmerald.copy(alpha = 0.88f),
+                            color = ObsidianBg.copy(alpha = 0.45f),
+                            style = Stroke(width = 5.5.dp.toPx())
+                        )
+                        drawPath(
+                            path = path,
+                            color = RunnerEmerald,
                             style = Stroke(width = 3.dp.toPx())
                         )
                     }
@@ -270,14 +394,17 @@ fun TacticalMatchMap(
                 }
             }
 
-            // 5. Position du joueur local : rond bleu façon Google Maps (sans photo ni prénom)
+            // 5. Position du joueur local : rond bleu façon Google Maps orienté avec la carte
             if (human != null) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val (centerWorldX, centerWorldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom)
                     val (wx, wy) = GeoUtils.latLonToWorldPixel(human.position, zoom)
-                    val humanPx = Offset(
-                        x = (size.width / 2f + (wx - centerWorldX)).toFloat(),
-                        y = (size.height / 2f + (wy - centerWorldY)).toFloat()
+                    val humanPx = worldOffsetToRotatedScreen(
+                        worldDx = wx - centerWorldX,
+                        worldDy = wy - centerWorldY,
+                        screenWidth = size.width,
+                        screenHeight = size.height,
+                        rotationDeg = activeRotationDeg
                     )
                     val mpp = GeoUtils.metersPerPixel(cameraCenter.latitude, zoom)
                     val accuracyPx = if (gpsAccuracyMeters != null && gpsAccuracyMeters > 0f) {
@@ -288,29 +415,137 @@ fun TacticalMatchMap(
                     drawGoogleMapsBlueDot(
                         center = humanPx,
                         accuracyRadiusPx = accuracyPx,
-                        headingDeg = compassHeadingDeg
+                        headingDeg = compassHeadingDeg + activeRotationDeg.toDouble()
                     )
                 }
             }
         }
 
-        // Bouton unique "Recentrer" sobre en bas à droite
-        FilledIconButton(
-            onClick = {
-                followPlayer = true
-                if (human != null) cameraCenter = human.position
-            },
-            colors = IconButtonDefaults.filledIconButtonColors(
-                containerColor = if (followPlayer) RunnerEmeraldContainerColor else RadarSlate.copy(alpha = 0.94f),
-                contentColor = if (followPlayer) RunnerEmerald else TextPrimary
-            ),
+        // Contrôles de carte en bas à droite : Orientation Boussole/Nord + Recentrer
+        val isOffNorth = abs(normalizeAngleSigned(activeRotationDeg)) > 3f
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 14.dp, bottom = 104.dp)
-                .size(48.dp)
-                .testTag("map_recenter")
+                .padding(end = 14.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Icon(Icons.Default.MyLocation, contentDescription = "Recentrer sur ma position")
+            MapCompassOrientationButton(
+                mapRotationDeg = activeRotationDeg,
+                autoCompassEnabled = autoRotateWithCompass,
+                onClick = {
+                    isGesturingRotation = false
+                    when {
+                        autoRotateWithCompass -> {
+                            autoRotateWithCompass = false
+                            targetRotationDeg += shortestAngleDelta(targetRotationDeg, 0f)
+                        }
+                        isOffNorth -> {
+                            targetRotationDeg += shortestAngleDelta(targetRotationDeg, 0f)
+                        }
+                        else -> {
+                            autoRotateWithCompass = true
+                            val desired = -compassHeadingDeg.toFloat()
+                            targetRotationDeg += shortestAngleDelta(targetRotationDeg, desired)
+                        }
+                    }
+                },
+                modifier = Modifier.testTag("map_compass_orientation")
+            )
+
+            FilledIconButton(
+                onClick = {
+                    followPlayer = true
+                    if (human != null) cameraCenter = human.position
+                },
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = if (followPlayer) RunnerEmeraldContainer else RadarSlate.copy(alpha = 0.94f),
+                    contentColor = if (followPlayer) RunnerEmerald else TextPrimary
+                ),
+                modifier = Modifier
+                    .size(48.dp)
+                    .border(
+                        width = 1.dp,
+                        color = if (followPlayer) RunnerEmerald.copy(alpha = 0.55f) else SurfaceBorder,
+                        shape = CircleShape
+                    )
+                    .testTag("map_recenter")
+            ) {
+                Icon(Icons.Default.MyLocation, contentDescription = "Recentrer sur ma position")
+            }
+        }
+    }
+}
+
+/**
+ * Interactive compass button showing true North orientation at all times.
+ * Tap cycles between North-Up and Compass (Heading-Up), or snaps back to North when manually rotated.
+ */
+@Composable
+private fun MapCompassOrientationButton(
+    mapRotationDeg: Float,
+    autoCompassEnabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val containerColor = if (autoCompassEnabled) RunnerEmeraldContainer else RadarSlate.copy(alpha = 0.94f)
+    val borderColor = if (autoCompassEnabled) RunnerEmerald.copy(alpha = 0.6f) else SurfaceBorder
+    val contentDesc = when {
+        autoCompassEnabled -> "Orientation boussole active, appuyer pour revenir au Nord"
+        abs(normalizeAngleSigned(mapRotationDeg)) > 3f -> "Réinitialiser l'orientation au Nord"
+        else -> "Activer l'orientation automatique selon la boussole"
+    }
+
+    Surface(
+        color = containerColor,
+        shape = CircleShape,
+        shadowElevation = 4.dp,
+        modifier = modifier
+            .size(48.dp)
+            .border(1.dp, borderColor, CircleShape)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(26.dp)) {
+                val c = Offset(size.width / 2f, size.height / 2f)
+                val ringR = size.minDimension * 0.46f
+                drawCircle(
+                    color = if (autoCompassEnabled) RunnerEmerald.copy(alpha = 0.35f) else TextSecondary.copy(alpha = 0.35f),
+                    radius = ringR,
+                    center = c,
+                    style = Stroke(width = 1.3.dp.toPx())
+                )
+
+                rotate(degrees = mapRotationDeg, pivot = c) {
+                    val needleLen = size.minDimension * 0.38f
+                    val halfW = size.minDimension * 0.13f
+
+                    // Red North pointer
+                    val northPath = Path().apply {
+                        moveTo(c.x, c.y - needleLen)
+                        lineTo(c.x + halfW, c.y)
+                        lineTo(c.x - halfW, c.y)
+                        close()
+                    }
+                    drawPath(path = northPath, color = HunterCrimson, style = Fill)
+
+                    // White/Slate South pointer
+                    val southPath = Path().apply {
+                        moveTo(c.x, c.y + needleLen)
+                        lineTo(c.x + halfW, c.y)
+                        lineTo(c.x - halfW, c.y)
+                        close()
+                    }
+                    drawPath(path = southPath, color = TextPrimary.copy(alpha = 0.85f), style = Fill)
+
+                    // Center pivot dot
+                    drawCircle(color = ObsidianBg, radius = 2.dp.toPx(), center = c)
+                }
+            }
         }
     }
 }
@@ -349,9 +584,9 @@ private fun MapPlayerPin(
         )
         Spacer(Modifier.height(3.dp))
         Surface(
-            color = ObsidianBg.copy(alpha = 0.88f),
+            color = ObsidianBg.copy(alpha = 0.90f),
             shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.border(1.dp, borderColor.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+            modifier = Modifier.border(1.dp, borderColor.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
         ) {
             Text(
                 text = callsign,
@@ -376,24 +611,24 @@ private fun DrawScope.drawGoogleMapsBlueDot(
 
     // Halo de précision GPS
     drawCircle(
-        color = googleBlue.copy(alpha = 0.14f),
+        color = googleBlue.copy(alpha = 0.18f),
         radius = accuracyRadiusPx,
         center = center
     )
     drawCircle(
-        color = googleBlue.copy(alpha = 0.30f),
+        color = googleBlue.copy(alpha = 0.42f),
         radius = accuracyRadiusPx,
         center = center,
-        style = Stroke(width = 1.dp.toPx())
+        style = Stroke(width = 1.2.dp.toPx())
     )
 
     // Cône d'orientation façon Google Maps
-    val coneRadius = 30.dp.toPx()
+    val coneRadius = 32.dp.toPx()
     val sweepAngle = 52f
     val startAngle = (headingDeg.toFloat() - 90f) - (sweepAngle / 2f)
     drawArc(
         brush = Brush.radialGradient(
-            colors = listOf(googleBlue.copy(alpha = 0.45f), Color.Transparent),
+            colors = listOf(googleBlue.copy(alpha = 0.55f), Color.Transparent),
             center = center,
             radius = coneRadius
         ),
@@ -422,8 +657,6 @@ private fun DrawScope.drawGoogleMapsBlueDot(
     )
 }
 
-private val RunnerEmeraldContainerColor = Color(0xFF063B2C)
-
 @Composable
 fun PlayBoundaryEditorMap(
     boundaryMode: PlayBoundaryMode,
@@ -438,6 +671,18 @@ fun PlayBoundaryEditorMap(
     val tileTick by tileManager.tileUpdateTick.collectAsStateWithLifecycle()
     var cameraCenter by remember { mutableStateOf(center) }
     var zoom by remember { mutableDoubleStateOf(14.8) }
+    var targetRotationDeg by remember { mutableFloatStateOf(0f) }
+    var isGesturingRotation by remember { mutableStateOf(false) }
+
+    val animatedRotationDeg by animateFloatAsState(
+        targetValue = targetRotationDeg,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "editor_map_rotation"
+    )
+    val activeRotationDeg = if (isGesturingRotation) targetRotationDeg else animatedRotationDeg
 
     LaunchedEffect(center, boundaryMode) {
         if (boundaryMode != PlayBoundaryMode.POLYGON || polygonVertices.isEmpty()) {
@@ -447,21 +692,33 @@ fun PlayBoundaryEditorMap(
 
     val latestCenter by rememberUpdatedState(cameraCenter)
     val latestZoom by rememberUpdatedState(zoom)
+    val latestRotation by rememberUpdatedState(targetRotationDeg)
     val latestOnTap by rememberUpdatedState(onMapTap)
     var canvasSize by remember { mutableStateOf(Size.Zero) }
 
-    Box(modifier = modifier.background(ObsidianBg)) {
+    Box(modifier = modifier.background(if (osmTilesEnabled) MapPaperFallback else ObsidianBg)) {
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
                 .pointerInput(Unit) {
-                    detectTransformGestures { _, pan, gestureZoom, _ ->
+                    detectTransformGestures { _, pan, gestureZoom, gestureRotation ->
+                        var currentRot = latestRotation
+                        if (abs(gestureRotation) > 0.01f) {
+                            isGesturingRotation = true
+                            currentRot += gestureRotation
+                            targetRotationDeg = currentRot
+                        }
                         if (pan != Offset.Zero) {
+                            val (worldPanX, worldPanY) = screenDeltaToWorldDelta(
+                                screenDx = pan.x.toDouble(),
+                                screenDy = pan.y.toDouble(),
+                                rotationDeg = currentRot
+                            )
                             val (cx, cy) = GeoUtils.latLonToWorldPixel(latestCenter, latestZoom)
                             cameraCenter = GeoUtils.worldPixelToLatLon(
-                                cx - pan.x.toDouble(),
-                                cy - pan.y.toDouble(),
+                                cx - worldPanX,
+                                cy - worldPanY,
                                 latestZoom
                             )
                         }
@@ -475,9 +732,18 @@ fun PlayBoundaryEditorMap(
                     detectTapGestures { offset ->
                         if (canvasSize.width > 0f && canvasSize.height > 0f) {
                             val (cx, cy) = GeoUtils.latLonToWorldPixel(latestCenter, latestZoom)
-                            val worldX = cx + (offset.x - canvasSize.width / 2.0)
-                            val worldY = cy + (offset.y - canvasSize.height / 2.0)
-                            latestOnTap(GeoUtils.worldPixelToLatLon(worldX, worldY, latestZoom))
+                            val (worldDx, worldDy) = screenDeltaToWorldDelta(
+                                screenDx = (offset.x - canvasSize.width / 2.0),
+                                screenDy = (offset.y - canvasSize.height / 2.0),
+                                rotationDeg = latestRotation
+                            )
+                            latestOnTap(
+                                GeoUtils.worldPixelToLatLon(
+                                    cx + worldDx,
+                                    cy + worldDy,
+                                    latestZoom
+                                )
+                            )
                         }
                     }
                 }
@@ -488,9 +754,12 @@ fun PlayBoundaryEditorMap(
             val (centerWorldX, centerWorldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom)
             fun toScreen(point: GeoPoint): Offset {
                 val (wx, wy) = GeoUtils.latLonToWorldPixel(point, zoom)
-                return Offset(
-                    x = (size.width / 2f + (wx - centerWorldX)).toFloat(),
-                    y = (size.height / 2f + (wy - centerWorldY)).toFloat()
+                return worldOffsetToRotatedScreen(
+                    worldDx = wx - centerWorldX,
+                    worldDy = wy - centerWorldY,
+                    screenWidth = size.width,
+                    screenHeight = size.height,
+                    rotationDeg = activeRotationDeg
                 )
             }
 
@@ -499,13 +768,14 @@ fun PlayBoundaryEditorMap(
                 return (meters / mpp).toFloat().coerceAtLeast(1f)
             }
 
-            drawBaseMap(size, cameraCenter, zoom, tileManager, osmTilesEnabled)
+            drawBaseMap(size, cameraCenter, zoom, activeRotationDeg, tileManager, osmTilesEnabled)
 
             when (boundaryMode) {
                 PlayBoundaryMode.NONE -> {
                     val pt = toScreen(center)
-                    drawCircle(color = TextPrimary.copy(alpha = 0.25f), radius = 14.dp.toPx(), center = pt)
-                    drawCircle(color = TextPrimary, radius = 5.dp.toPx(), center = pt)
+                    drawCircle(color = ObsidianBg.copy(alpha = 0.25f), radius = 14.dp.toPx(), center = pt)
+                    drawCircle(color = ObsidianBg, radius = 6.dp.toPx(), center = pt)
+                    drawCircle(color = RunnerEmerald, radius = 4.dp.toPx(), center = pt)
                 }
                 PlayBoundaryMode.CIRCLE -> {
                     val centerPt = toScreen(center)
@@ -515,6 +785,12 @@ fun PlayBoundaryEditorMap(
                         radius = radPx,
                         center = centerPt,
                         style = Fill
+                    )
+                    drawCircle(
+                        color = ObsidianBg.copy(alpha = 0.42f),
+                        radius = radPx,
+                        center = centerPt,
+                        style = Stroke(width = 4.8.dp.toPx())
                     )
                     drawCircle(
                         color = RunnerEmerald,
@@ -534,13 +810,22 @@ fun PlayBoundaryEditorMap(
                         }
                         path.close()
                         drawPath(path = path, color = RunnerEmerald.copy(alpha = 0.18f), style = Fill)
+                        drawPath(path = path, color = ObsidianBg.copy(alpha = 0.42f), style = Stroke(width = 4.8.dp.toPx()))
                         drawPath(path = path, color = RunnerEmerald, style = Stroke(width = 2.6.dp.toPx()))
                     } else if (polygonVertices.size == 2) {
+                        drawLine(
+                            color = ObsidianBg.copy(alpha = 0.42f),
+                            start = toScreen(polygonVertices[0]),
+                            end = toScreen(polygonVertices[1]),
+                            strokeWidth = 4.8.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
                         drawLine(
                             color = RunnerEmerald,
                             start = toScreen(polygonVertices[0]),
                             end = toScreen(polygonVertices[1]),
-                            strokeWidth = 2.6.dp.toPx()
+                            strokeWidth = 2.6.dp.toPx(),
+                            cap = StrokeCap.Round
                         )
                     }
                     polygonVertices.forEachIndexed { idx, v ->
@@ -562,6 +847,17 @@ fun PlayBoundaryEditorMap(
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            if (abs(normalizeAngleSigned(activeRotationDeg)) > 2f) {
+                MapCompassOrientationButton(
+                    mapRotationDeg = activeRotationDeg,
+                    autoCompassEnabled = false,
+                    onClick = {
+                        isGesturingRotation = false
+                        targetRotationDeg += shortestAngleDelta(targetRotationDeg, 0f)
+                    },
+                    modifier = Modifier.testTag("editor_map_reset_north")
+                )
+            }
             FilledIconButton(
                 onClick = { zoom = (zoom + 0.6).coerceAtMost(18.5) },
                 colors = IconButtonDefaults.filledIconButtonColors(
@@ -590,6 +886,7 @@ private fun DrawScope.drawBaseMap(
     size: Size,
     cameraCenter: GeoPoint,
     zoom: Double,
+    rotationDeg: Float,
     tileManager: OsmTileManager,
     osmTilesEnabled: Boolean
 ) {
@@ -599,49 +896,60 @@ private fun DrawScope.drawBaseMap(
     val (worldX, worldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom)
     val topLeftWorldX = worldX - size.width / 2.0
     val topLeftWorldY = worldY - size.height / 2.0
+    val centerPivot = Offset(size.width / 2f, size.height / 2f)
 
-    val gridStep = 56.dp.toPx()
-    var gx = -(topLeftWorldX % gridStep).toFloat()
-    while (gx < size.width) {
-        drawLine(
-            color = SurfaceBorder.copy(alpha = 0.35f),
-            start = Offset(gx, 0f),
-            end = Offset(gx, size.height),
-            strokeWidth = 1f
-        )
-        gx += gridStep
-    }
-    var gy = -(topLeftWorldY % gridStep).toFloat()
-    while (gy < size.height) {
-        drawLine(
-            color = SurfaceBorder.copy(alpha = 0.35f),
-            start = Offset(0f, gy),
-            end = Offset(size.width, gy),
-            strokeWidth = 1f
-        )
-        gy += gridStep
-    }
+    rotate(degrees = rotationDeg, pivot = centerPivot) {
+        if (!osmTilesEnabled) {
+            val halfDiag = hypot(size.width.toDouble(), size.height.toDouble()).toFloat() / 2f
+            val gridStep = 56.dp.toPx()
+            val startX = centerPivot.x - halfDiag
+            val endX = centerPivot.x + halfDiag
+            val startY = centerPivot.y - halfDiag
+            val endY = centerPivot.y + halfDiag
 
-    if (!osmTilesEnabled) return
-
-    val minTileX = floor(topLeftWorldX / tileDrawSize).toInt()
-    val maxTileX = floor((topLeftWorldX + size.width) / tileDrawSize).toInt()
-    val minTileY = floor(topLeftWorldY / tileDrawSize).toInt()
-    val maxTileY = floor((topLeftWorldY + size.height) / tileDrawSize).toInt()
-
-    for (tx in minTileX..maxTileX) {
-        for (ty in minTileY..maxTileY) {
-            val bmp = tileManager.getOrRequestTile(tileZ, tx, ty)
-            if (bmp != null) {
-                val dx = (tx * tileDrawSize - topLeftWorldX).roundToInt()
-                val dy = (ty * tileDrawSize - topLeftWorldY).roundToInt()
-                val dw = tileDrawSize.roundToInt() + 1
-                drawImage(
-                    image = bmp,
-                    dstOffset = IntOffset(dx, dy),
-                    dstSize = IntSize(dw, dw),
-                    colorFilter = NightOpsTileMatrix
+            var gx = startX - ((worldX % gridStep).toFloat())
+            while (gx < endX) {
+                drawLine(
+                    color = Color(0xFF233242),
+                    start = Offset(gx, startY),
+                    end = Offset(gx, endY),
+                    strokeWidth = 1f
                 )
+                gx += gridStep
+            }
+            var gy = startY - ((worldY % gridStep).toFloat())
+            while (gy < endY) {
+                drawLine(
+                    color = Color(0xFF233242),
+                    start = Offset(startX, gy),
+                    end = Offset(endX, gy),
+                    strokeWidth = 1f
+                )
+                gy += gridStep
+            }
+            return@rotate
+        }
+
+        // Compute bounding box using screen half-diagonal so corners stay filled at any rotation angle
+        val halfDiag = hypot(size.width.toDouble(), size.height.toDouble()) / 2.0
+        val minTileX = floor((worldX - halfDiag) / tileDrawSize).toInt()
+        val maxTileX = floor((worldX + halfDiag) / tileDrawSize).toInt()
+        val minTileY = floor((worldY - halfDiag) / tileDrawSize).toInt()
+        val maxTileY = floor((worldY + halfDiag) / tileDrawSize).toInt()
+
+        for (tx in minTileX..maxTileX) {
+            for (ty in minTileY..maxTileY) {
+                val bmp = tileManager.getOrRequestTile(tileZ, tx, ty)
+                if (bmp != null) {
+                    val dx = (tx * tileDrawSize - topLeftWorldX).roundToInt()
+                    val dy = (ty * tileDrawSize - topLeftWorldY).roundToInt()
+                    val dw = tileDrawSize.roundToInt() + 1
+                    drawImage(
+                        image = bmp,
+                        dstOffset = IntOffset(dx, dy),
+                        dstSize = IntSize(dw, dw)
+                    )
+                }
             }
         }
     }

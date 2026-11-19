@@ -4,12 +4,7 @@ import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,13 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -127,7 +116,6 @@ fun LobbyScreen(
             .background(ObsidianBg),
         contentAlignment = Alignment.TopCenter
     ) {
-        // Subtle matte topographic backdrop behind the scroll content
         TopographicScreenBackdrop()
 
         LazyColumn(
@@ -135,9 +123,9 @@ fun LobbyScreen(
                 .fillMaxSize()
                 .widthIn(max = 620.dp),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. Compact Identity & GPS Telemetry Top Bar
+            // 1. Clean Identity & GPS Top Bar
             item {
                 HomeIdentityTopBar(
                     callsign = preferences.callsign,
@@ -161,7 +149,7 @@ fun LobbyScreen(
                 )
             }
 
-            // 2. Topographic Hero Banner with Subtle Animated Radar
+            // 2. Matte Topographic Hero Banner
             item {
                 ManhuntTopoHeroBanner(
                     isOnline = isOnline,
@@ -191,9 +179,9 @@ fun LobbyScreen(
                 }
             }
 
-            // 5. Primary Action Hierarchy: Large Host Card + Secondary Join Button below
+            // 5. Clean Action Hierarchy: Primary Host Card + Secondary Join Button below
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     HostMatchHeroCard(
                         enabled = isOnline,
                         onClick = onOpenHostSalon,
@@ -208,7 +196,7 @@ fun LobbyScreen(
                 }
             }
 
-            // 6. Minimalist Agent Progression & Ranking Card
+            // 6. Clean Progression & Ranking Card
             item {
                 AgentProgressionCard(
                     level = level,
@@ -236,23 +224,12 @@ private fun HomeIdentityTopBar(
     onGpsClick: () -> Unit
 ) {
     val isConnected = serverSyncState == ServerSyncState.CONNECTED
-    val gpsPulse = rememberInfiniteTransition(label = "gps_pill_pulse")
-    val gpsDotAlpha by gpsPulse.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "gps_dot_alpha"
-    )
 
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left: Avatar + Callsign + Live Server Status
         Row(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
@@ -261,7 +238,7 @@ private fun HomeIdentityTopBar(
             PlayerAvatarCircle(
                 callsign = callsign,
                 avatarData = avatarData,
-                borderColor = if (isConnected) RunnerEmerald else TacticalAmber,
+                borderColor = SurfaceBorder,
                 size = 44.dp
             )
 
@@ -294,7 +271,7 @@ private fun HomeIdentityTopBar(
                     Text(
                         text = serverSyncState.labelFr,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isConnected) RunnerEmerald else TacticalAmber,
+                        color = TextSecondary,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
@@ -303,25 +280,20 @@ private fun HomeIdentityTopBar(
             }
         }
 
-        // Right: Precision GPS Telemetry Pill (strictly no clipping, >= 48dp touch height)
         val hasLock = liveGps != null
         val gpsText = when {
             !hasLocationPermission -> stringResource(R.string.home_gps_enable)
             hasLock -> "GPS ±${liveGps.accuracyMeters.roundToInt()}m"
             else -> stringResource(R.string.home_gps_searching)
         }
-        val pillShape = RoundedCornerShape(24.dp)
+        val pillShape = RoundedCornerShape(22.dp)
 
         Surface(
-            color = if (hasLock) RunnerEmeraldContainer.copy(alpha = 0.85f) else RadarSlate,
+            color = RadarSlate,
             shape = pillShape,
             modifier = Modifier
                 .defaultMinSize(minHeight = 48.dp)
-                .border(
-                    width = 1.dp,
-                    color = if (hasLock) RunnerEmerald.copy(alpha = 0.45f) else SurfaceBorder,
-                    shape = pillShape
-                )
+                .border(width = 1.dp, color = SurfaceBorder, shape = pillShape)
                 .clip(pillShape)
                 .clickable(onClick = onGpsClick)
                 .testTag("grant_gps_button")
@@ -329,16 +301,8 @@ private fun HomeIdentityTopBar(
             Row(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (hasLock) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(RunnerEmerald.copy(alpha = gpsDotAlpha))
-                    )
-                }
                 Icon(
                     imageVector = if (hasLock) Icons.Default.GpsFixed else Icons.Default.GpsNotFixed,
                     contentDescription = stringResource(R.string.home_gps_status_desc),
@@ -349,9 +313,9 @@ private fun HomeIdentityTopBar(
                     text = gpsText,
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontFamily = MonoFontFamily,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Medium
                     ),
-                    color = if (hasLock) RunnerEmerald else TextPrimary,
+                    color = TextPrimary,
                     maxLines = 1,
                     softWrap = false
                 )
@@ -367,11 +331,11 @@ private fun OfflineSyncNoticeBanner(
 ) {
     val shape = RoundedCornerShape(18.dp)
     Surface(
-        color = TacticalAmberContainer.copy(alpha = 0.85f),
+        color = TacticalAmberContainer.copy(alpha = 0.72f),
         shape = shape,
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, TacticalAmber.copy(alpha = 0.42f), shape)
+            .border(1.dp, TacticalAmber.copy(alpha = 0.30f), shape)
             .testTag("online_required_banner")
     ) {
         Row(
@@ -433,160 +397,78 @@ private fun HostMatchHeroCard(
 ) {
     val accent = if (enabled) RunnerEmerald else TextMuted
     val container = if (enabled) RunnerEmeraldContainer else RadarSlate
-    val borderBrush = if (enabled) {
-        Brush.linearGradient(
-            colors = listOf(
-                RunnerEmerald.copy(alpha = 0.50f),
-                RunnerEmerald.copy(alpha = 0.16f)
-            )
-        )
-    } else {
-        Brush.linearGradient(colors = listOf(SurfaceBorder, SurfaceBorder))
-    }
-    val shape = RoundedCornerShape(24.dp)
+    val borderColor = if (enabled) RunnerEmerald.copy(alpha = 0.22f) else SurfaceBorder
+    val shape = RoundedCornerShape(22.dp)
 
     Surface(
         color = container,
         shape = shape,
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, borderBrush, shape)
+            .border(1.dp, borderColor, shape)
             .clip(shape)
             .clickable(enabled = enabled, onClick = onClick)
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .drawBehind {
-                    if (enabled) {
-                        // Soft emerald ambient glow on the top-left
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    RunnerEmerald.copy(alpha = 0.14f),
-                                    Color.Transparent
-                                ),
-                                center = Offset(size.width * 0.14f, size.height * 0.12f),
-                                radius = size.width * 0.72f
-                            )
-                        )
-                        // Subtle topographic accent arcs on the right side
-                        val stroke = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
-                        for (i in 0 until 2) {
-                            val path = Path().apply {
-                                moveTo(size.width * (0.68f + i * 0.08f), -10f)
-                                cubicTo(
-                                    size.width * (0.64f + i * 0.06f), size.height * 0.45f,
-                                    size.width * (0.86f + i * 0.04f), size.height * 0.65f,
-                                    size.width + 12f, size.height * (0.85f + i * 0.12f)
-                                )
-                            }
-                            drawPath(
-                                path = path,
-                                color = RunnerEmerald.copy(alpha = 0.14f - i * 0.04f),
-                                style = stroke
-                            )
-                        }
-                    }
-                }
-                .padding(horizontal = 20.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 18.dp, vertical = 22.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Minimalist monospace eyebrow
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Box(
+                modifier = Modifier
+                    .size(54.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (enabled) RunnerEmerald.copy(alpha = 0.14f) else ElevatedSlate),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(accent)
-                )
-                Text(
-                    text = if (enabled) {
-                        stringResource(R.string.home_host_eyebrow)
-                    } else {
-                        stringResource(R.string.home_sector_offline)
-                    },
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = MonoFontFamily,
-                        letterSpacing = 0.8.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = accent,
-                    maxLines = 1,
-                    softWrap = false
+                Icon(
+                    imageVector = Icons.Default.AddCircleOutline,
+                    contentDescription = stringResource(R.string.home_host_title),
+                    tint = accent,
+                    modifier = Modifier.size(28.dp)
                 )
             }
 
-            // Main CTA content row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(
-                            if (enabled) RunnerEmerald.copy(alpha = 0.16f) else ElevatedSlate
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = accent.copy(alpha = 0.28f),
-                            shape = RoundedCornerShape(16.dp)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.AddCircleOutline,
-                        contentDescription = stringResource(R.string.home_host_title),
-                        tint = accent,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
+                Text(
+                    text = stringResource(R.string.home_host_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = if (enabled) TextPrimary else TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (enabled) {
+                        stringResource(R.string.home_host_subtitle)
+                    } else {
+                        stringResource(R.string.home_server_required)
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.home_host_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (enabled) TextPrimary else TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = if (enabled) {
-                            stringResource(R.string.home_host_subtitle)
-                        } else {
-                            stringResource(R.string.home_server_required)
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(if (enabled) RunnerEmerald else ElevatedSlate),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = null,
-                        tint = if (enabled) ObsidianBg else TextMuted,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(if (enabled) RunnerEmerald.copy(alpha = 0.16f) else ElevatedSlate),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }
@@ -606,12 +488,8 @@ private fun JoinMatchSecondaryButton(
         shape = shape,
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 64.dp)
-            .border(
-                width = 1.dp,
-                color = if (enabled) TacticalAmber.copy(alpha = 0.30f) else SurfaceBorder,
-                shape = shape
-            )
+            .defaultMinSize(minHeight = 62.dp)
+            .border(width = 1.dp, color = SurfaceBorder, shape = shape)
             .clip(shape)
             .clickable(enabled = enabled, onClick = onClick)
     ) {
@@ -626,19 +504,14 @@ private fun JoinMatchSecondaryButton(
                 modifier = Modifier
                     .size(42.dp)
                     .clip(RoundedCornerShape(13.dp))
-                    .background(if (enabled) TacticalAmberContainer else ElevatedSlate)
-                    .border(
-                        width = 1.dp,
-                        color = accent.copy(alpha = 0.28f),
-                        shape = RoundedCornerShape(13.dp)
-                    ),
+                    .background(if (enabled) TacticalAmberContainer else ElevatedSlate),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.QrCodeScanner,
                     contentDescription = stringResource(R.string.home_join_title),
                     tint = accent,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(21.dp)
                 )
             }
 
@@ -649,7 +522,7 @@ private fun JoinMatchSecondaryButton(
                 Text(
                     text = stringResource(R.string.home_join_title),
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = if (enabled) TextPrimary else TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -670,7 +543,7 @@ private fun JoinMatchSecondaryButton(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
-                tint = if (enabled) TacticalAmber else TextMuted,
+                tint = TextSecondary,
                 modifier = Modifier.size(22.dp)
             )
         }
@@ -690,7 +563,7 @@ private fun AgentProgressionCard(
 ) {
     val animatedProgress by animateFloatAsState(
         targetValue = (xpInLevel / 100f).coerceIn(0.03f, 1f),
-        animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
         label = "xp_progress"
     )
     val shape = RoundedCornerShape(22.dp)
@@ -708,32 +581,29 @@ private fun AgentProgressionCard(
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Top row: Level chip + XP counter & chevron
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    color = RunnerEmeraldContainer,
-                    shape = RoundedCornerShape(14.dp),
+                    color = ElevatedSlate,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.border(
                         width = 1.dp,
-                        color = RunnerEmerald.copy(alpha = 0.45f),
-                        shape = RoundedCornerShape(14.dp)
+                        color = SurfaceBorder,
+                        shape = RoundedCornerShape(12.dp)
                     )
                 ) {
                     Text(
-                        text = "NIVEAU $level",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontFamily = MonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.6.sp
+                        text = "Niveau $level",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.SemiBold
                         ),
-                        color = RunnerEmerald,
+                        color = TextPrimary,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                     )
                 }
 
@@ -759,18 +629,16 @@ private fun AgentProgressionCard(
                 }
             }
 
-            // Refined thin XP bar
             LinearProgressIndicator(
                 progress = { animatedProgress },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(5.dp)
                     .clip(CircleShape),
-                color = RunnerEmerald,
+                color = RunnerEmerald.copy(alpha = 0.85f),
                 trackColor = ElevatedSlate
             )
 
-            // Crisp 3-column tabular metrics strip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -798,17 +666,14 @@ private fun AgentProgressionCard(
                 StatColumn(
                     value = if (userRank != null) "#$userRank" else "#-",
                     label = stringResource(R.string.home_stat_rank),
-                    valueColor = if (userRank != null) RunnerEmerald else TextPrimary,
                     modifier = Modifier.weight(1f)
                 )
             }
 
             Text(
                 text = "Encore $xpRemaining XP avant le niveau ${level + 1}",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = MonoFontFamily
-                ),
-                color = TacticalAmber.copy(alpha = 0.9f),
+                style = MaterialTheme.typography.labelMedium,
+                color = TextSecondary,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -834,7 +699,7 @@ private fun StatColumn(
             text = value,
             style = MaterialTheme.typography.headlineSmall.copy(
                 fontFamily = MonoFontFamily,
-                fontWeight = FontWeight.ExtraBold
+                fontWeight = FontWeight.Bold
             ),
             color = valueColor,
             maxLines = 1,

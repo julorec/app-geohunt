@@ -136,7 +136,7 @@ class SupabaseService(
     }
 
     suspend fun fetchLatestAppRelease(): Result<AppReleaseInfo?> {
-        val selectCols = "latest_version_code,min_supported_version_code,latest_version_name,release_notes,storage_bucket,storage_path,download_url"
+        val selectCols = "latest_version_code,min_supported_version_code,latest_version_name,release_notes,storage_bucket,storage_path,download_url,updated_at"
         val url = "${credentials.restBaseUrl}/app_releases?id=eq.android&select=$selectCols&limit=1"
         val request = baseRequestBuilder(url).get().build()
         return execute(request).map { body ->

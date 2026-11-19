@@ -743,5 +743,110 @@ class SupabaseCodecAndSyncTest {
         assertTrue(parsedClosed.aborted)
         assertTrue(parsedClosed.closed)
     }
+
+    @Test
+    fun versionResetToZeroAndEmulatorTimestampEvaluationWork() {
+        val baseUrl = "https://xyzcompany.supabase.co"
+        val tOld = "2026-11-19T12:00:00Z"
+        val tBuild5 = "2026-11-19T14:00:00Z"
+        val tResetZero = "2026-11-19T16:00:00.123456+00:00"
+
+        val build5Sec = SupabaseCodec.parseIsoTimestampToEpochSec(tBuild5)
+        val resetZeroSec = SupabaseCodec.parseIsoTimestampToEpochSec(tResetZero)
+        assertTrue(build5Sec > SupabaseCodec.parseIsoTimestampToEpochSec(tOld))
+        assertTrue(resetZeroSec > build5Sec)
+
+        // 1. Emulateur compilé plus récemment (tBuild5) alors que le serveur est encore sur une vieille release (tOld, v99)
+        val oldServerReleaseJson = """
+            {"latest_version_code":99,"min_supported_version_code":2,"latest_version_name":"1.99","release_notes":"Old","storage_bucket":"app-releases","storage_path":"android/old.apk","download_url":null,"updated_at":"$tOld"}
+        """.trimIndent()
+        val oldServerRelease = SupabaseCodec.decodeAppReleaseInfo(oldServerReleaseJson, baseUrl)
+        assertEquals(
+            com.example.data.remote.AppUpdateStatus.UpToDate,
+            SupabaseCodec.evaluateAppUpdateStatus(
+                currentVersionCode = 5,
+                release = oldServerRelease,
+                currentReleaseTimestampSec = build5Sec
+            )
+        )
+
+        // 2. Réinitialisation côté serveur vers build 0 (facultative: min_supported = -1) -> une app en build 5 détecte OptionalAvailable
+        val optionalResetJson = """
+            {"latest_version_code":0,"min_supported_version_code":-1,"latest_version_name":"0.0","release_notes":"Reset à 0","storage_bucket":"app-releases","storage_path":"android/manhunt-v0.0-c0.apk","download_url":null,"updated_at":"$tResetZero"}
+        """.trimIndent()
+        val optionalResetRelease = SupabaseCodec.decodeAppReleaseInfo(optionalResetJson, baseUrl)
+        assertTrue(optionalResetRelease != null)
+        assertEquals(0, optionalResetRelease?.latestVersionCode)
+        assertTrue(
+            SupabaseCodec.evaluateAppUpdateStatus(
+                currentVersionCode = 5,
+                release = optionalResetRelease,
+                currentReleaseTimestampSec = build5Sec
+            ) is com.example.data.remote.AppUpdateStatus.OptionalAvailable
+        )
+
+        // 3. Réinitialisation côté serveur forcée (min_supported = latest = 0) -> RequiredBlocked pour l'ancienne app en build 5
+        val forcedResetJson = """
+            {"latest_version_code":0,"min_supported_version_code":0,"latest_version_name":"0.0","release_notes":"Reset forcé","storage_bucket":"app-releases","storage_path":"android/manhunt-v0.0-c0.apk","download_url":null,"updated_at":"$tResetZero"}
+        """.trimIndent()
+        val forcedResetRelease = SupabaseCodec.decodeAppReleaseInfo(forcedResetJson, baseUrl)
+        assertTrue(
+            SupabaseCodec.evaluateAppUpdateStatus(
+                currentVersionCode = 5,
+                release = forcedResetRelease,
+                currentReleaseTimestampSec = build5Sec
+            ) is com.example.data.remote.AppUpdateStatus.RequiredBlocked
+        )
+
+        // 4. L'app qui vient d'installer cette nouvelle version 0 (même timestamp) est bien UpToDate
+        assertEquals(
+            com.example.data.remote.AppUpdateStatus.UpToDate,
+            SupabaseCodec.evaluateAppUpdateStatus(
+                currentVersionCode = 0,
+                release = forcedResetRelease,
+                currentReleaseTimestampSec = resetZeroSec
+            )
+        )
+    }
+
+    @Test
+    fun tacticalTileRemapperSeparatesTerrainParksBuildingsWaterRoadsAndLabels() {
+        fun rgb(r: Int, g: Int, b: Int): Int = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        fun rOf(c: Int) = (c ushr 16) and 0xFF
+        fun gOf(c: Int) = (c ushr 8) and 0xFF
+        fun bOf(c: Int) = c and 0xFF
+
+        val landOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(242, 239, 233))
+        val parkOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(200, 250, 204))
+        val waterOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(170, 211, 223))
+        val buildingOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(217, 208, 201))
+        val majorRoadOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(252, 214, 164))
+        val minorRoadOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(255, 255, 255))
+        val labelOut = com.example.hardware.TacticalTileRemapper.remapPixel(rgb(32, 32, 32))
+
+        // Land = deep slate (#16222B)
+        assertEquals(22, rOf(landOut))
+        assertEquals(34, gOf(landOut))
+        assertEquals(43, bOf(landOut))
+
+        // Park = deep emerald green (G clearly dominates R & B)
+        assertTrue(gOf(parkOut) > rOf(parkOut) + 30)
+        assertTrue(gOf(parkOut) > bOf(parkOut) + 15)
+
+        // Water = very dark navy-black
+        assertTrue(rOf(waterOut) < 15 && gOf(waterOut) < 20 && bOf(waterOut) < 28)
+
+        // Building = navy-slate clearly distinct from terrain & parks
+        assertTrue(bOf(buildingOut) > rOf(buildingOut) + 20)
+        assertTrue(bOf(buildingOut) > bOf(landOut) + 15)
+
+        // Roads = bright steel-blue, major brighter than minor
+        assertTrue(bOf(majorRoadOut) > bOf(minorRoadOut))
+        assertTrue(rOf(minorRoadOut) > rOf(buildingOut) + 35)
+
+        // Labels = crisp light slate-white
+        assertTrue(rOf(labelOut) > 195 && gOf(labelOut) > 205 && bOf(labelOut) > 220)
+    }
 }
+
 

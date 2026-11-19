@@ -233,7 +233,7 @@ fun ManhuntApp(
         MandatoryUpdateFullScreen(
             info = blockedUpdate.info,
             currentVersionName = BuildConfig.VERSION_NAME,
-            currentVersionCode = BuildConfig.VERSION_CODE,
+            currentVersionCode = BuildConfig.APP_VERSION_CODE,
             isChecking = isCheckingUpdate,
             onDownloadClick = openDownloadUrl,
             onRecheckClick = viewModel::checkForAppUpdate

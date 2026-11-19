@@ -27,7 +27,9 @@ Sur votre dépôt GitHub, ouvrez **Settings → Secrets and variables → Action
 1. Allez dans l'onglet **Actions** de votre dépôt GitHub.
 2. Sélectionnez **Build & Publish APK to Supabase** puis cliquez sur **Run workflow**.
 3. Renseignez si besoin :
-   - `version_name` : ex. `1.2` (sinon auto-généré `1.<code>`)
+   - `version_code` : numéro de build logique (ex. `0` pour réinitialiser la numérotation à 0). Laissez vide pour incrémenter automatiquement.
+   - `version_name` : ex. `1.5` ou `0.0` (auto-généré sinon)
    - `min_supported_version_code` : vide pour une MAJ facultative (bandeau), ou `latest` pour forcer une MAJ obligatoire (écran bloquant)
    - `release_notes` : texte affiché aux joueurs
-4. Cliquez sur **Run workflow** : une fois terminé, le nouvel APK est hébergé sur Supabase, la table `app_releases` est mise à jour et **toutes les anciennes versions APK sont automatiquement supprimées du bucket `app-releases`** pour économiser votre stockage.
+4. Cliquez sur **Run workflow** : une fois terminé, le nouvel APK est hébergé sur Supabase, la table `app_releases` est mise à jour et **toutes les anciennes versions APK sont automatiquement supprimées du bucket `app-releases`** pour économiser votre stockage. Même si vous réinitialisez `version_code` à `0`, l'horodatage serveur `updated_at` et le code système Android monotone garantissent que toutes les anciennes apps détectent et installent la mise à jour sans désinstallation.
+

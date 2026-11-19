@@ -3,12 +3,16 @@ name: Build & Publish APK to Supabase
 on:
   workflow_dispatch:
     inputs:
+      version_code:
+        description: "Numéro de build (ex: 0 pour réinitialiser à 0). Laisser vide pour auto."
+        required: false
+        default: ""
       version_name:
-        description: "Nom de version affiché aux joueurs (ex: 1.2). Laisser vide pour auto (1.<code>)."
+        description: "Nom de version affiché aux joueurs (ex: 1.5 ou 0.1). Laisser vide pour auto."
         required: false
         default: ""
       min_supported_version_code:
-        description: "Version minimale obligatoire (vide = conserver l'actuelle, 'latest' = forcer la MAJ)."
+        description: "Version minimale obligatoire (vide = facultative/conserver, 'latest' = forcer la MAJ)."
         required: false
         default: ""
       release_notes:
@@ -84,6 +88,7 @@ jobs:
       - name: Compute next version code from Supabase app_releases
         id: version
         env:
+          INPUT_VERSION_CODE: ${{ inputs.version_code }}
           INPUT_VERSION_NAME: ${{ inputs.version_name }}
           INPUT_MIN_SUPPORTED: ${{ inputs.min_supported_version_code }}
         run: |
@@ -115,17 +120,39 @@ jobs:
           PREVIOUS_STORAGE_PATH=$(echo "$BODY" | jq -r '.[0].storage_path // ""')
           PREVIOUS_STORAGE_PATH="${PREVIOUS_STORAGE_PATH#/}"
 
-          NEXT_CODE=$((CURRENT_LATEST + 1))
+          GRADLE_CODE=$(sed -n 's/.*localAppVersionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' app/build.gradle.kts | head -n 1)
+          GRADLE_NAME=$(sed -n 's/.*localAppVersionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)
+          GRADLE_CODE="${GRADLE_CODE:-1}"
+          GRADLE_NAME="${GRADLE_NAME:-1.0}"
+
+          CLEAN_INPUT_CODE=$(printf '%s' "$INPUT_VERSION_CODE" | tr -d '[:space:]')
+          if [[ "$CLEAN_INPUT_CODE" =~ ^[0-9]+$ ]]; then
+            NEXT_CODE="$CLEAN_INPUT_CODE"
+          else
+            AUTO_NEXT=$((CURRENT_LATEST + 1))
+            if [ "$GRADLE_CODE" -gt "$AUTO_NEXT" ]; then
+              NEXT_CODE="$GRADLE_CODE"
+            else
+              NEXT_CODE="$AUTO_NEXT"
+            fi
+          fi
+
           if [ -n "$INPUT_VERSION_NAME" ]; then
             VERSION_NAME="$INPUT_VERSION_NAME"
+          elif [ "$NEXT_CODE" = "$GRADLE_CODE" ] && [ -n "$GRADLE_NAME" ]; then
+            VERSION_NAME="$GRADLE_NAME"
+          elif [ "$NEXT_CODE" -eq 0 ]; then
+            VERSION_NAME="0.0"
           else
             VERSION_NAME="1.${NEXT_CODE}"
           fi
 
           if [ "$INPUT_MIN_SUPPORTED" = "latest" ]; then
             NEXT_MIN="$NEXT_CODE"
-          elif [[ "$INPUT_MIN_SUPPORTED" =~ ^[0-9]+$ ]]; then
+          elif [[ "$INPUT_MIN_SUPPORTED" =~ ^-?[0-9]+$ ]]; then
             NEXT_MIN="$INPUT_MIN_SUPPORTED"
+          elif [ "$NEXT_CODE" -lt "$CURRENT_LATEST" ] || [ "$CURRENT_MIN" -gt "$NEXT_CODE" ]; then
+            NEXT_MIN="-1"
           else
             NEXT_MIN="$CURRENT_MIN"
           fi
@@ -134,16 +161,22 @@ jobs:
             NEXT_MIN="$NEXT_CODE"
           fi
 
-          STORAGE_PATH="android/manhunt-v${VERSION_NAME}-c${NEXT_CODE}.apk"
+          RELEASE_EPOCH_SEC=$(date -u +%s)
+          RELEASE_ISO=$(date -u -d "@${RELEASE_EPOCH_SEC}" +"%Y-%m-%dT%H:%M:%SZ")
+          ANDROID_VERSION_CODE=$((RELEASE_EPOCH_SEC - 1700000000))
+          STORAGE_PATH="android/manhunt-v${VERSION_NAME}-c${NEXT_CODE}-${RELEASE_EPOCH_SEC}.apk"
 
           echo "current_latest=${CURRENT_LATEST}" >> "$GITHUB_OUTPUT"
           echo "next_code=${NEXT_CODE}" >> "$GITHUB_OUTPUT"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "min_supported=${NEXT_MIN}" >> "$GITHUB_OUTPUT"
+          echo "release_epoch_sec=${RELEASE_EPOCH_SEC}" >> "$GITHUB_OUTPUT"
+          echo "release_iso=${RELEASE_ISO}" >> "$GITHUB_OUTPUT"
+          echo "android_version_code=${ANDROID_VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "storage_path=${STORAGE_PATH}" >> "$GITHUB_OUTPUT"
           echo "previous_storage_path=${PREVIOUS_STORAGE_PATH}" >> "$GITHUB_OUTPUT"
 
-          echo "Version actuelle=${CURRENT_LATEST} -> Prochaine versionCode=${NEXT_CODE} (versionName=${VERSION_NAME}, minSupported=${NEXT_MIN})"
+          echo "Serveur actuel=${CURRENT_LATEST} -> Nouvelle versionCode=${NEXT_CODE} (versionName=${VERSION_NAME}, minSupported=${NEXT_MIN}, androidCode=${ANDROID_VERSION_CODE}, timestamp=${RELEASE_ISO})"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -173,6 +206,7 @@ jobs:
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           CURRENT_LATEST: ${{ steps.version.outputs.current_latest }}
+          PREVIOUS_STORAGE_PATH: ${{ steps.version.outputs.previous_storage_path }}
         run: |
           GENERATED_DEBUG="false"
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
@@ -184,7 +218,7 @@ jobs:
           elif [ -f debug.keystore ]; then
             echo "Signature fixe chargée depuis debug.keystore."
           else
-            if [ "${CURRENT_LATEST:-1}" -gt 1 ]; then
+            if [ "${CURRENT_LATEST:-1}" -gt 1 ] || [ -n "$PREVIOUS_STORAGE_PATH" ]; then
               echo "::error::Secret DEBUG_KEYSTORE_BASE64 manquant ! Build bloqué volontairement pour éviter de générer une nouvelle signature différente (ce qui obligerait à désinstaller l'app). Ajoutez votre clé dans GitHub > Settings > Secrets and variables > Actions > DEBUG_KEYSTORE_BASE64."
               exit 1
             fi
@@ -224,10 +258,14 @@ jobs:
         env:
           NEXT_CODE: ${{ steps.version.outputs.next_code }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          ANDROID_VERSION_CODE: ${{ steps.version.outputs.android_version_code }}
+          RELEASE_EPOCH_SEC: ${{ steps.version.outputs.release_epoch_sec }}
         run: |
           gradle :app:assembleDebug \
             -PappVersionCode="${NEXT_CODE}" \
             -PappVersionName="${VERSION_NAME}" \
+            -PappAndroidVersionCode="${ANDROID_VERSION_CODE}" \
+            -PappReleaseTimestampSec="${RELEASE_EPOCH_SEC}" \
             --no-daemon
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
 
@@ -292,6 +330,7 @@ jobs:
           MIN_SUPPORTED: ${{ steps.version.outputs.min_supported }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
           STORAGE_PATH: ${{ steps.version.outputs.storage_path }}
+          RELEASE_ISO: ${{ steps.version.outputs.release_iso }}
           RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
           AUTH_ARGS=(-H "apikey: ${CLEAN_SUPABASE_SERVICE_KEY}")
@@ -307,6 +346,7 @@ jobs:
             --arg notes "$RELEASE_NOTES" \
             --arg bucket "app-releases" \
             --arg spath "$STORAGE_PATH" \
+            --arg updated_at "$RELEASE_ISO" \
             '{
               id: $id,
               latest_version_code: $latest,
@@ -315,7 +355,8 @@ jobs:
               release_notes: $notes,
               storage_bucket: $bucket,
               storage_path: $spath,
-              download_url: null
+              download_url: null,
+              updated_at: $updated_at
             }')
 
           RESP_FILE=$(mktemp)

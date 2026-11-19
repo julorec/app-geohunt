@@ -16,8 +16,29 @@ android {
     applicationId = "com.aistudio.manhuntgps.xkqrvm"
     minSdk = 24
     targetSdk = 36
-    versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 1
-    versionName = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.0"
+
+    // Numéro de build logique local (à incrémenter à chaque nouvelle version générée ici)
+    val localAppVersionCode = 5
+    val localAppVersionName = "1.5"
+    val gradleBuildEpochSec = System.currentTimeMillis() / 1000L
+
+    val effectiveAppVersionCode =
+      (project.findProperty("appVersionCode") as String?)?.trim()?.toIntOrNull()
+        ?: localAppVersionCode
+    val effectiveAppVersionName =
+      (project.findProperty("appVersionName") as String?)?.trim()?.takeIf { it.isNotBlank() }
+        ?: localAppVersionName
+    val effectiveReleaseTimestampSec =
+      (project.findProperty("appReleaseTimestampSec") as String?)?.trim()?.toLongOrNull()
+        ?: gradleBuildEpochSec
+    val androidManifestVersionCode =
+      (project.findProperty("appAndroidVersionCode") as String?)?.trim()?.toIntOrNull()
+        ?: ((effectiveReleaseTimestampSec - 1_700_000_000L).toInt().coerceAtLeast(1000))
+
+    versionCode = androidManifestVersionCode
+    versionName = effectiveAppVersionName
+    buildConfigField("int", "APP_VERSION_CODE", effectiveAppVersionCode.toString())
+    buildConfigField("long", "RELEASE_TIMESTAMP_SEC", "${effectiveReleaseTimestampSec}L")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
