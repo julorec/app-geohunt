@@ -179,7 +179,7 @@ jobs:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          echo "generated_debug=false" >> "$GITHUB_OUTPUT"
+          GENERATED_DEBUG="false"
           if [ "$BUILD_TYPE" = "release" ]; then
             if [ -z "$RELEASE_KEYSTORE_BASE64" ]; then
               echo "::error::build_type=release nécessite le secret RELEASE_KEYSTORE_BASE64 (ainsi que STORE_PASSWORD et KEY_PASSWORD)."
@@ -197,7 +197,7 @@ jobs:
             elif [ -f debug.keystore ]; then
               echo "Keystore debug existant trouvé."
             else
-              echo "::notice::Aucun keystore debug fixe trouvé : génération automatique de debug.keystore via keytool. Téléchargez l'artifact 'debug-keystore-base64-for-secret' en bas de cette exécution et copiez son contenu dans le secret GitHub DEBUG_KEYSTORE_BASE64 pour conserver la même signature sur toutes les prochaines mises à jour."
+              echo "::notice::Aucun keystore debug fixe trouvé : génération automatique de debug.keystore via keytool. Téléchargez l'artifact 'debug-keystore-base64-for-secret' en bas de cette exécution et copiez son contenu dans le secret GitHub DEBUG_KEYSTORE_BASE64."
               keytool -genkeypair -v \
                 -keystore debug.keystore \
                 -storepass android \
@@ -208,9 +208,11 @@ jobs:
                 -validity 10000 \
                 -dname "CN=Android Debug,O=Android,C=US"
               base64 -w 0 debug.keystore > "${RUNNER_TEMP}/debug-keystore-base64.txt"
-              echo "generated_debug=true" >> "$GITHUB_OUTPUT"
+              GENERATED_DEBUG="true"
+              echo "Keystore debug exporté en base64 (${RUNNER_TEMP}/debug-keystore-base64.txt)."
             fi
           fi
+          echo "generated_debug=${GENERATED_DEBUG}" >> "$GITHUB_OUTPUT"
 
       - name: Export generated debug keystore for DEBUG_KEYSTORE_BASE64 secret
         if: steps.keystore.outputs.generated_debug == 'true'
@@ -219,6 +221,7 @@ jobs:
           name: debug-keystore-base64-for-secret
           path: ${{ runner.temp }}/debug-keystore-base64.txt
           retention-days: 1
+          if-no-files-found: error
 
       - name: Build Android APK
         env:
