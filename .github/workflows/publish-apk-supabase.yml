@@ -199,7 +199,7 @@ jobs:
             else
               EFF_STORE_PASS="${SECRET_STORE_PASSWORD}"
               if [ -z "$EFF_STORE_PASS" ]; then
-                EFF_STORE_PASS=$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)
+                EFF_STORE_PASS=$(openssl rand -hex 12)
               fi
               EFF_KEY_PASS="${SECRET_KEY_PASSWORD:-$EFF_STORE_PASS}"
               echo "::add-mask::${EFF_STORE_PASS}"
