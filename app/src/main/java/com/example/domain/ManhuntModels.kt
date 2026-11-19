@@ -87,6 +87,11 @@ enum class GameMode(
     )
 }
 
+enum class StormShrinkMode(val labelFr: String) {
+    CONTINUOUS("Continu"),
+    WAVES("Par vagues")
+}
+
 data class MatchConfig(
     val arenaId: Long = 0L,
     val arenaName: String = "Secteur libre",
@@ -105,10 +110,20 @@ data class MatchConfig(
     val initialRadiusMeters: Double = 500.0,
     val boundaryPolygon: List<GeoPoint> = emptyList(),
     val shrinkingZoneEnabled: Boolean = false,
+    val stormShrinkMode: StormShrinkMode = StormShrinkMode.WAVES,
+    val stormWaveIntervalSeconds: Int = 120,
+    val stormShrinkPercentPerWave: Int = 15,
+    val stormMinRadiusMeters: Double = 100.0,
     val capturedBecomesHunter: Boolean = false,
     val hunterCount: Int = 1,
     val runnerCount: Int = 0
 ) {
+    val effectiveStormMinRadiusMeters: Double
+        get() {
+            val maxAllowed = (initialRadiusMeters - 25.0).coerceAtLeast(30.0)
+            return stormMinRadiusMeters.coerceIn(30.0, maxAllowed)
+        }
+
     val gameMode: GameMode
         get() = when {
             shrinkingZoneEnabled -> GameMode.STORM
@@ -205,7 +220,11 @@ object MatchQrCodec {
             polyStr,
             safeHost,
             assignedForGuest.name,
-            hostRole.name
+            hostRole.name,
+            config.stormShrinkMode.name,
+            config.stormWaveIntervalSeconds.toString(),
+            config.stormShrinkPercentPerWave.toString(),
+            config.stormMinRadiusMeters.toInt().toString()
         ).joinToString("|")
     }
 
@@ -239,6 +258,12 @@ object MatchQrCodec {
             val hostRole = parts.getOrNull(15)?.let { r ->
                 PlayerRole.entries.firstOrNull { it.name == r }
             } ?: if (assignedRole == PlayerRole.RUNNER) PlayerRole.HUNTER else PlayerRole.RUNNER
+            val stormMode = parts.getOrNull(16)?.let { s ->
+                StormShrinkMode.entries.firstOrNull { it.name == s }
+            } ?: StormShrinkMode.WAVES
+            val stormWaveInterval = parts.getOrNull(17)?.toIntOrNull()?.coerceIn(60, 300) ?: 120
+            val stormShrinkPercent = parts.getOrNull(18)?.toIntOrNull()?.coerceIn(5, 30) ?: 15
+            val stormMinRadius = parts.getOrNull(19)?.toDoubleOrNull()?.coerceIn(30.0, (radius - 25.0).coerceAtLeast(30.0)) ?: 100.0
 
             val finalCenter = if (mode == PlayBoundaryMode.POLYGON && poly.size >= 3) {
                 GeoUtils.polygonCentroid(poly)
@@ -270,6 +295,10 @@ object MatchQrCodec {
                 pingIntervalSeconds = ping,
                 headStartSeconds = headStart,
                 shrinkingZoneEnabled = shrink,
+                stormShrinkMode = stormMode,
+                stormWaveIntervalSeconds = stormWaveInterval,
+                stormShrinkPercentPerWave = stormShrinkPercent,
+                stormMinRadiusMeters = stormMinRadius,
                 capturedBecomesHunter = normalizedConvert
             )
         }
@@ -413,6 +442,8 @@ data class LiveMatchState(
     val nextPingInSeconds: Int = config.pingIntervalSeconds,
     val currentZoneRadiusMeters: Double = config.initialRadiusMeters,
     val nextZoneRadiusMeters: Double = config.initialRadiusMeters,
+    val isStormWaveShrinking: Boolean = false,
+    val stormNextWaveInSeconds: Int? = null,
     val agents: List<AgentState> = emptyList(),
     val pings: List<PingMarker> = emptyList(),
     val events: List<TacticalEvent> = emptyList(),

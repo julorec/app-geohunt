@@ -81,6 +81,8 @@ class ManhuntEngine {
         val initialEvents = mutableListOf(makeEvent(0, introMsg, EventSeverity.INFO))
         val initialHumanRole = agents.firstOrNull { it.isHuman }?.role ?: normalizedConfig.playerRole
 
+        val initialStorm = computeStormZoneSnapshot(normalizedConfig, huntElapsedSeconds = 0)
+
         return LiveMatchState(
             config = normalizedConfig,
             phase = if (normalizedConfig.headStartSeconds > 0) MatchPhase.PREPARATION else MatchPhase.HUNTING,
@@ -88,8 +90,10 @@ class ManhuntEngine {
             remainingSeconds = normalizedConfig.durationSeconds,
             headStartRemainingSeconds = normalizedConfig.headStartSeconds,
             nextPingInSeconds = normalizedConfig.pingIntervalSeconds,
-            currentZoneRadiusMeters = normalizedConfig.initialRadiusMeters,
-            nextZoneRadiusMeters = computeTargetZoneRadius(normalizedConfig, normalizedConfig.durationSeconds),
+            currentZoneRadiusMeters = initialStorm.currentRadiusMeters,
+            nextZoneRadiusMeters = initialStorm.nextTargetRadiusMeters,
+            isStormWaveShrinking = initialStorm.isShrinkingNow,
+            stormNextWaveInSeconds = initialStorm.nextWaveInSeconds,
             agents = agents,
             pings = emptyList(),
             events = initialEvents,
@@ -283,20 +287,32 @@ class ManhuntEngine {
             }
         }
 
-        val newRadius = if (state.config.boundaryMode == PlayBoundaryMode.CIRCLE &&
+        val huntElapsed = (nextElapsed - state.config.headStartSeconds).coerceAtLeast(0)
+        val stormSnapshot = if (state.config.boundaryMode == PlayBoundaryMode.CIRCLE &&
             state.config.shrinkingZoneEnabled &&
             nextPhase != MatchPhase.PREPARATION
         ) {
-            computeTargetZoneRadius(state.config, nextRemaining)
+            computeStormZoneSnapshot(state.config, huntElapsed)
         } else {
-            state.currentZoneRadiusMeters
+            computeStormZoneSnapshot(state.config, 0)
         }
-        val nextTargetRadius = if (state.config.boundaryMode == PlayBoundaryMode.CIRCLE &&
-            state.config.shrinkingZoneEnabled
+        val newRadius = stormSnapshot.currentRadiusMeters
+        val nextTargetRadius = stormSnapshot.nextTargetRadiusMeters
+
+        if (state.config.shrinkingZoneEnabled &&
+            state.config.stormShrinkMode == StormShrinkMode.WAVES &&
+            nextPhase != MatchPhase.PREPARATION &&
+            stormSnapshot.isShrinkingNow &&
+            !state.isStormWaveShrinking
         ) {
-            computeTargetZoneRadius(state.config, (nextRemaining - 60).coerceAtLeast(0))
-        } else {
-            state.config.initialRadiusMeters
+            events.add(
+                0,
+                makeEvent(
+                    nextElapsed,
+                    "Tempête (vague ${stormSnapshot.activeWaveIndex}) : réduction de -${state.config.stormShrinkPercentPerWave}% sur 1 min !",
+                    EventSeverity.WARNING
+                )
+            )
         }
 
         var nextPing = state.nextPingInSeconds
@@ -412,6 +428,8 @@ class ManhuntEngine {
                 nextPingInSeconds = nextPing,
                 currentZoneRadiusMeters = newRadius,
                 nextZoneRadiusMeters = nextTargetRadius,
+                isStormWaveShrinking = stormSnapshot.isShrinkingNow,
+                stormNextWaveInSeconds = stormSnapshot.nextWaveInSeconds,
                 agents = zonedAgents,
                 pings = pings.take(16),
                 events = events.take(20),
@@ -478,19 +496,115 @@ class ManhuntEngine {
         )
     }
 
-    private fun computeTargetZoneRadius(config: MatchConfig, remainingSeconds: Int): Double {
-        if (config.boundaryMode != PlayBoundaryMode.CIRCLE || !config.shrinkingZoneEnabled || config.durationSeconds <= 0) {
-            return config.initialRadiusMeters
+    fun computeStormZoneSnapshot(config: MatchConfig, huntElapsedSeconds: Int): StormZoneSnapshot {
+        if (config.boundaryMode != PlayBoundaryMode.CIRCLE || !config.shrinkingZoneEnabled) {
+            return StormZoneSnapshot(
+                currentRadiusMeters = config.initialRadiusMeters,
+                nextTargetRadiusMeters = config.initialRadiusMeters,
+                isShrinkingNow = false,
+                nextWaveInSeconds = null,
+                activeWaveIndex = 0
+            )
         }
-        val progress = 1.0 - (remainingSeconds.toDouble() / config.durationSeconds.toDouble()).coerceIn(0.0, 1.0)
-        val minRadius = max(110.0, config.initialRadiusMeters * 0.22)
-        val factor = when {
-            progress < 0.25 -> 1.0
-            progress < 0.50 -> 1.0 - ((progress - 0.25) / 0.25) * 0.30
-            progress < 0.75 -> 0.70 - ((progress - 0.50) / 0.25) * 0.30
-            else -> 0.40 - ((progress - 0.75) / 0.25) * (0.40 - (minRadius / config.initialRadiusMeters))
+
+        val initialR = config.initialRadiusMeters.coerceAtLeast(50.0)
+        val minR = config.effectiveStormMinRadiusMeters
+        val t = huntElapsedSeconds.coerceAtLeast(0)
+
+        if (initialR <= minR + 0.01) {
+            return StormZoneSnapshot(
+                currentRadiusMeters = minR,
+                nextTargetRadiusMeters = minR,
+                isShrinkingNow = false,
+                nextWaveInSeconds = null,
+                activeWaveIndex = 0
+            )
         }
-        return (config.initialRadiusMeters * factor).coerceAtLeast(minRadius)
+
+        return when (config.stormShrinkMode) {
+            StormShrinkMode.CONTINUOUS -> {
+                val huntDuration = (config.durationSeconds - config.headStartSeconds).coerceAtLeast(60)
+                val progress = (t.toDouble() / huntDuration.toDouble()).coerceIn(0.0, 1.0)
+                val currentR = (initialR - (initialR - minR) * progress).coerceAtLeast(minR)
+                val futureProgress = ((t + STORM_WAVE_SHRINK_DURATION_SECONDS).toDouble() / huntDuration.toDouble())
+                    .coerceIn(0.0, 1.0)
+                val nextTargetR = (initialR - (initialR - minR) * futureProgress).coerceAtLeast(minR)
+                StormZoneSnapshot(
+                    currentRadiusMeters = currentR,
+                    nextTargetRadiusMeters = nextTargetR,
+                    isShrinkingNow = t > 0 && currentR > minR + 0.5,
+                    nextWaveInSeconds = null,
+                    activeWaveIndex = if (t > 0) 1 else 0
+                )
+            }
+
+            StormShrinkMode.WAVES -> {
+                val period = config.stormWaveIntervalSeconds.coerceAtLeast(STORM_WAVE_SHRINK_DURATION_SECONDS)
+                val shrinkFraction = config.stormShrinkPercentPerWave.coerceIn(5, 30) / 100.0
+
+                fun radiusAfterWaves(waveCount: Int): Double {
+                    var r = initialR
+                    repeat(waveCount.coerceAtLeast(0)) {
+                        r = max(minR, r * (1.0 - shrinkFraction))
+                    }
+                    return r
+                }
+
+                if (t < period) {
+                    val firstTarget = radiusAfterWaves(1)
+                    StormZoneSnapshot(
+                        currentRadiusMeters = initialR,
+                        nextTargetRadiusMeters = firstTarget,
+                        isShrinkingNow = false,
+                        nextWaveInSeconds = if (firstTarget < initialR - 0.5) period - t else null,
+                        activeWaveIndex = 0
+                    )
+                } else {
+                    val waveIndex = t / period
+                    val offsetInCycle = t % period
+                    val radiusBeforeWave = radiusAfterWaves(waveIndex - 1)
+                    val radiusAfterWave = radiusAfterWaves(waveIndex)
+
+                    if (radiusBeforeWave <= minR + 0.01) {
+                        StormZoneSnapshot(
+                            currentRadiusMeters = minR,
+                            nextTargetRadiusMeters = minR,
+                            isShrinkingNow = false,
+                            nextWaveInSeconds = null,
+                            activeWaveIndex = waveIndex
+                        )
+                    } else if (offsetInCycle < STORM_WAVE_SHRINK_DURATION_SECONDS) {
+                        val shrinkProgress = offsetInCycle.toDouble() / STORM_WAVE_SHRINK_DURATION_SECONDS.toDouble()
+                        val currentR = (radiusBeforeWave + (radiusAfterWave - radiusBeforeWave) * shrinkProgress)
+                            .coerceAtLeast(minR)
+                        StormZoneSnapshot(
+                            currentRadiusMeters = currentR,
+                            nextTargetRadiusMeters = radiusAfterWave,
+                            isShrinkingNow = true,
+                            nextWaveInSeconds = STORM_WAVE_SHRINK_DURATION_SECONDS - offsetInCycle,
+                            activeWaveIndex = waveIndex
+                        )
+                    } else {
+                        val upcomingTarget = radiusAfterWaves(waveIndex + 1)
+                        StormZoneSnapshot(
+                            currentRadiusMeters = radiusAfterWave,
+                            nextTargetRadiusMeters = upcomingTarget,
+                            isShrinkingNow = false,
+                            nextWaveInSeconds = if (upcomingTarget < radiusAfterWave - 0.5) {
+                                period - offsetInCycle
+                            } else {
+                                null
+                            },
+                            activeWaveIndex = waveIndex
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val STORM_WAVE_SHRINK_DURATION_SECONDS = 60
     }
 
     fun mergeRemotePlayers(
@@ -705,37 +819,36 @@ class ManhuntEngine {
             if (mod == 0 && huntElapsed > 0) pingInterval else pingInterval - mod
         }
 
-        val updatedRadius = if (state.config.boundaryMode == PlayBoundaryMode.CIRCLE &&
+        val stormSnapshot = if (state.config.boundaryMode == PlayBoundaryMode.CIRCLE &&
             state.config.shrinkingZoneEnabled &&
             syncedPhase != MatchPhase.PREPARATION
         ) {
-            computeTargetZoneRadius(state.config, remaining)
+            computeStormZoneSnapshot(state.config, huntElapsed)
         } else {
-            state.currentZoneRadiusMeters
+            computeStormZoneSnapshot(state.config, 0)
         }
-        val updatedNextRadius = if (state.config.boundaryMode == PlayBoundaryMode.CIRCLE &&
-            state.config.shrinkingZoneEnabled
-        ) {
-            computeTargetZoneRadius(state.config, (remaining - 60).coerceAtLeast(0))
-        } else {
-            state.config.initialRadiusMeters
-        }
+        val updatedRadius = stormSnapshot.currentRadiusMeters
+        val updatedNextRadius = stormSnapshot.nextTargetRadiusMeters
+        val humanGpsTolerance = state.lastHumanGpsAccuracyMeters.toDouble().coerceIn(0.0, 50.0)
 
         val syncedSurvivalSeconds = if (syncedPhase == MatchPhase.HUNTING && isActiveRunnerNow) {
             maxOf(state.humanSurvivalSeconds, huntElapsed)
         } else {
             state.humanSurvivalSeconds
         }
-        val syncedAgents = if (syncedPhase == MatchPhase.HUNTING) {
-            state.agents.map { agent ->
-                if (agent.role == PlayerRole.RUNNER && !agent.captured) {
-                    agent.copy(survivalSeconds = maxOf(agent.survivalSeconds, huntElapsed))
-                } else {
-                    agent
-                }
+        val syncedAgents = state.agents.map { agent ->
+            val updatedSurvival = if (syncedPhase == MatchPhase.HUNTING && agent.role == PlayerRole.RUNNER && !agent.captured) {
+                maxOf(agent.survivalSeconds, huntElapsed)
+            } else {
+                agent.survivalSeconds
             }
-        } else {
-            state.agents
+            if (agent.isHuman) {
+                val oob = agent.role == PlayerRole.RUNNER && !agent.captured &&
+                    !state.config.isInsidePlayBoundary(agent.position, updatedRadius, humanGpsTolerance)
+                agent.copy(survivalSeconds = updatedSurvival, outOfZone = oob)
+            } else {
+                agent.copy(survivalSeconds = updatedSurvival)
+            }
         }
 
         val updated = recomputeScore(
@@ -747,6 +860,8 @@ class ManhuntEngine {
                 nextPingInSeconds = syncedNextPing,
                 currentZoneRadiusMeters = updatedRadius,
                 nextZoneRadiusMeters = updatedNextRadius,
+                isStormWaveShrinking = stormSnapshot.isShrinkingNow,
+                stormNextWaveInSeconds = stormSnapshot.nextWaveInSeconds,
                 agents = syncedAgents,
                 humanSurvivalSeconds = syncedSurvivalSeconds,
                 lastCapturedAgentId = normalizedServerLastCaptured
@@ -764,6 +879,14 @@ class ManhuntEngine {
         )
     }
 }
+
+data class StormZoneSnapshot(
+    val currentRadiusMeters: Double,
+    val nextTargetRadiusMeters: Double,
+    val isShrinkingNow: Boolean,
+    val nextWaveInSeconds: Int?,
+    val activeWaveIndex: Int
+)
 
 data class RemoteAgentSync(
     val id: String,

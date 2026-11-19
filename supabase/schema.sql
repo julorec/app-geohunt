@@ -40,6 +40,10 @@ CREATE TABLE IF NOT EXISTS public.matches (
     head_start_seconds INTEGER NOT NULL DEFAULT 20,
     ping_interval_seconds INTEGER NOT NULL DEFAULT 30,
     shrinking_zone_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    storm_shrink_mode TEXT NOT NULL DEFAULT 'WAVES',
+    storm_wave_interval_seconds INTEGER NOT NULL DEFAULT 120,
+    storm_shrink_percent INTEGER NOT NULL DEFAULT 15,
+    storm_min_radius_meters DOUBLE PRECISION NOT NULL DEFAULT 100,
     captured_becomes_hunter BOOLEAN NOT NULL DEFAULT FALSE,
     last_captured_player_id TEXT,
     started_at TIMESTAMPTZ,
@@ -81,6 +85,10 @@ CREATE TABLE IF NOT EXISTS public.match_players (
 -- Migrations idempotentes si les tables existaient déjà
 ALTER TABLE public.players ADD COLUMN IF NOT EXISTS avatar_data TEXT;
 ALTER TABLE public.matches ADD COLUMN IF NOT EXISTS last_captured_player_id TEXT;
+ALTER TABLE public.matches ADD COLUMN IF NOT EXISTS storm_shrink_mode TEXT NOT NULL DEFAULT 'WAVES';
+ALTER TABLE public.matches ADD COLUMN IF NOT EXISTS storm_wave_interval_seconds INTEGER NOT NULL DEFAULT 120;
+ALTER TABLE public.matches ADD COLUMN IF NOT EXISTS storm_shrink_percent INTEGER NOT NULL DEFAULT 15;
+ALTER TABLE public.matches ADD COLUMN IF NOT EXISTS storm_min_radius_meters DOUBLE PRECISION NOT NULL DEFAULT 100;
 ALTER TABLE public.match_players ADD COLUMN IF NOT EXISTS avatar_data TEXT;
 ALTER TABLE public.match_players ADD COLUMN IF NOT EXISTS is_ready BOOLEAN NOT NULL DEFAULT FALSE;
 

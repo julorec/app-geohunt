@@ -27,4 +27,9 @@
     <string name="home_stat_wins">Victoires</string>
     <string name="home_stat_rank">Rang</string>
     <string name="home_view_leaderboard_desc">Voir le classement</string>
+    <string name="notif_channel_zone_alerts_name">Alertes de zone Manhunt</string>
+    <string name="notif_channel_zone_alerts_desc">Avertit immédiatement les fuyards lorsqu\'ils sortent de la zone de jeu.</string>
+    <string name="notif_out_of_zone_title">Hors zone ! Position révélée</string>
+    <string name="notif_out_of_zone_short">Vous êtes visible par tous les chasseurs. Revenez dans la zone !</string>
+    <string name="notif_out_of_zone_long">Vous êtes sorti de la zone de jeu : vous êtes maintenant visible en temps réel par tous les chasseurs. Revenez vite dans la zone !</string>
 </resources>

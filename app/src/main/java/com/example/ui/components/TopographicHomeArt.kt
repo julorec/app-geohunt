@@ -134,13 +134,13 @@ fun ManhuntTopoHeroBanner(
     val statusDotColor = if (isOnline) RunnerEmerald else TacticalAmber
     val radarInk = Color(0xFF8FA69A)
 
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(18.dp)
     Surface(
         color = RadarSlate,
         shape = shape,
         modifier = modifier
             .fillMaxWidth()
-            .height(176.dp)
+            .height(94.dp)
             .border(width = 1.dp, color = SurfaceBorder, shape = shape)
             .clip(shape)
     ) {
@@ -162,32 +162,21 @@ fun ManhuntTopoHeroBanner(
                     .background(
                         Brush.horizontalGradient(
                             0.0f to ObsidianBg.copy(alpha = 0.92f),
-                            0.55f to ObsidianBg.copy(alpha = 0.68f),
-                            1.0f to ObsidianBg.copy(alpha = 0.30f)
-                        )
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to Color.Transparent,
-                            0.60f to ObsidianBg.copy(alpha = 0.25f),
-                            1.0f to ObsidianBg.copy(alpha = 0.85f)
+                            0.60f to ObsidianBg.copy(alpha = 0.70f),
+                            1.0f to ObsidianBg.copy(alpha = 0.28f)
                         )
                     )
             )
 
             // 3. Subtle low-contrast cartographic radar sweep on the right
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val center = Offset(size.width * 0.80f, size.height * 0.50f)
-                val maxRadius = size.height * 0.42f
+                val center = Offset(size.width * 0.85f, size.height * 0.50f)
+                val maxRadius = size.height * 0.43f
                 val hairline = 1.dp.toPx()
 
                 val dashedStroke = Stroke(
                     width = hairline,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 6f), 0f)
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 5f), 0f)
                 )
                 drawCircle(
                     color = radarInk.copy(alpha = 0.14f),
@@ -197,13 +186,13 @@ fun ManhuntTopoHeroBanner(
                 )
                 drawCircle(
                     color = radarInk.copy(alpha = 0.16f),
-                    radius = maxRadius * 0.62f,
+                    radius = maxRadius * 0.60f,
                     center = center,
                     style = dashedStroke
                 )
                 drawCircle(
                     color = radarInk.copy(alpha = 0.18f),
-                    radius = maxRadius * 0.28f,
+                    radius = maxRadius * 0.26f,
                     center = center,
                     style = Stroke(width = hairline)
                 )
@@ -229,7 +218,7 @@ fun ManhuntTopoHeroBanner(
                     color = radarInk.copy(alpha = rippleAlpha),
                     radius = rippleRadius,
                     center = center,
-                    style = Stroke(width = 1.1.dp.toPx())
+                    style = Stroke(width = 1.dp.toPx())
                 )
 
                 // Restrained slow sweep
@@ -262,57 +251,46 @@ fun ManhuntTopoHeroBanner(
                 // Minimalist center pin
                 drawCircle(
                     color = statusDotColor.copy(alpha = 0.78f),
-                    radius = 2.6.dp.toPx(),
+                    radius = 2.4.dp.toPx(),
                     center = center
                 )
             }
 
-            // 4. Clean editorial brand block (bottom-left)
+            // 4. Compact editorial brand block (center-left)
             Column(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth(0.76f)
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                    .align(Alignment.CenterStart)
+                    .fillMaxWidth(0.75f)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Surface(
-                    color = ObsidianBg.copy(alpha = 0.78f),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.border(
-                        width = 1.dp,
-                        color = SurfaceBorder.copy(alpha = 0.9f),
-                        shape = RoundedCornerShape(8.dp)
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(statusDotColor)
-                        )
-                        Text(
-                            text = "$sectorPrefix • $sectorDetail",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = MonoFontFamily,
-                                letterSpacing = 0.4.sp,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            color = TextSecondary,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(statusDotColor)
+                    )
+                    Text(
+                        text = "$sectorPrefix • $sectorDetail",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = MonoFontFamily,
+                            letterSpacing = 0.35.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = TextSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 Text(
                     text = stringResource(R.string.home_brand_title),
-                    style = MaterialTheme.typography.displaySmall.copy(
+                    style = MaterialTheme.typography.headlineMedium.copy(
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-0.5).sp
                     ),
@@ -322,7 +300,7 @@ fun ManhuntTopoHeroBanner(
 
                 Text(
                     text = stringResource(R.string.home_brand_tagline),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

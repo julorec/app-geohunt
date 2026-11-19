@@ -92,6 +92,7 @@ import com.example.domain.MatchQrCodec
 import com.example.domain.PlayBoundaryMode
 import com.example.domain.PlayerRole
 import com.example.domain.SavedPlayZone
+import com.example.domain.StormShrinkMode
 import com.example.hardware.GpsReading
 import com.example.hardware.OsmTileManager
 import com.example.hardware.QrCodeUtils
@@ -132,6 +133,10 @@ fun SalonScreen(
     onDurationChange: (Int) -> Unit,
     onHeadStartChange: (Int) -> Unit,
     onGameModeChange: (GameMode) -> Unit,
+    onStormShrinkModeChange: (StormShrinkMode) -> Unit = {},
+    onStormWaveIntervalChange: (Int) -> Unit = {},
+    onStormShrinkPercentChange: (Int) -> Unit = {},
+    onStormMinRadiusChange: (Double) -> Unit = {},
     onBoundaryModeChange: (PlayBoundaryMode) -> Unit,
     onBoundaryCenterChange: (GeoPoint) -> Unit,
     onRadiusChange: (Double) -> Unit,
@@ -558,6 +563,124 @@ fun SalonScreen(
                                     color = TextPrimary,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                                 )
+                            }
+
+                            if (activeGameMode == GameMode.STORM) {
+                                HorizontalDivider(color = SurfaceBorder)
+
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        text = "Type de rétrécissement",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TextPrimary
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        StormShrinkMode.entries.forEach { shrinkMode ->
+                                            val isSelected = config.stormShrinkMode == shrinkMode
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .defaultMinSize(minHeight = 48.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(if (isSelected) stormContainer else ElevatedSlate)
+                                                    .border(
+                                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                                        color = if (isSelected) stormAccent else SurfaceBorder,
+                                                        shape = RoundedCornerShape(12.dp)
+                                                    )
+                                                    .clickable(enabled = config.isHost) {
+                                                        onStormShrinkModeChange(shrinkMode)
+                                                    }
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                                    .testTag("storm_mode_${shrinkMode.name.lowercase()}"),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = shrinkMode.labelFr,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (isSelected) stormAccent else TextPrimary,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (config.stormShrinkMode == StormShrinkMode.WAVES) {
+                                        val waveSec = config.stormWaveIntervalSeconds.coerceIn(60, 300)
+                                        val waveLabel = if (waveSec % 60 == 0) {
+                                            "${waveSec / 60} min"
+                                        } else {
+                                            "${waveSec / 60}m ${waveSec % 60}s"
+                                        }
+                                        SalonSliderSetting(
+                                            icon = Icons.Default.Timer,
+                                            iconTint = stormAccent,
+                                            iconBg = stormContainer,
+                                            title = "Vague toutes les",
+                                            valueText = waveLabel,
+                                            value = waveSec.toFloat(),
+                                            range = 60f..300f,
+                                            steps = 15,
+                                            enabled = config.isHost,
+                                            onValueChange = { raw ->
+                                                val snapped = ((raw / 15f).roundToInt() * 15).coerceIn(60, 300)
+                                                onStormWaveIntervalChange(snapped)
+                                            }
+                                        )
+                                        Text(
+                                            text = "Chaque vague réduit progressivement la zone pendant 1 min jusqu'à sa nouvelle taille.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
+
+                                        HorizontalDivider(color = SurfaceBorder)
+
+                                        val pct = config.stormShrinkPercentPerWave.coerceIn(5, 30)
+                                        SalonSliderSetting(
+                                            icon = Icons.Default.Thunderstorm,
+                                            iconTint = stormAccent,
+                                            iconBg = stormContainer,
+                                            title = "Réduction par vague",
+                                            valueText = "-$pct %",
+                                            value = pct.toFloat(),
+                                            range = 5f..30f,
+                                            steps = 24,
+                                            enabled = config.isHost,
+                                            onValueChange = { raw ->
+                                                onStormShrinkPercentChange(raw.roundToInt().coerceIn(5, 30))
+                                            }
+                                        )
+                                    }
+
+                                    HorizontalDivider(color = SurfaceBorder)
+
+                                    val maxMinRadius = (config.initialRadiusMeters - 50.0)
+                                        .coerceIn(75.0, 1000.0)
+                                    val snappedMaxMin = ((maxMinRadius / 25.0).toInt() * 25.0).coerceAtLeast(75.0)
+                                    val currentMinRadius = config.stormMinRadiusMeters.coerceIn(50.0, snappedMaxMin)
+                                    val minRadiusSteps = (((snappedMaxMin - 50.0) / 25.0).roundToInt() - 1).coerceAtLeast(0)
+
+                                    SalonSliderSetting(
+                                        icon = Icons.Default.MyLocation,
+                                        iconTint = stormAccent,
+                                        iconBg = stormContainer,
+                                        title = "Taille minimale de zone",
+                                        valueText = GeoUtils.formatDistance(currentMinRadius),
+                                        value = currentMinRadius.toFloat(),
+                                        range = 50f..snappedMaxMin.toFloat(),
+                                        steps = minRadiusSteps,
+                                        enabled = config.isHost,
+                                        onValueChange = { raw ->
+                                            val snapped = ((raw / 25f).roundToInt() * 25.0).coerceIn(50.0, snappedMaxMin)
+                                            onStormMinRadiusChange(snapped)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }

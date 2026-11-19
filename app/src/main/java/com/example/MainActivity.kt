@@ -2,8 +2,10 @@ package com.example
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -12,6 +14,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -227,6 +230,23 @@ fun ManhuntApp(
         return
     }
 
+    // Demande non bloquante de la permission de notifications (Android 13+) pour les alertes hors zone
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    LaunchedEffect(hasPermission, isSystemGpsEnabled) {
+        if (hasPermission && isSystemGpsEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val notifGranted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!notifGranted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
     // Bloque l'application en plein écran si la version locale est inférieure au minimum requis sur Supabase
     val blockedUpdate = appUpdateStatus as? AppUpdateStatus.RequiredBlocked
     if (blockedUpdate != null) {
@@ -399,6 +419,10 @@ fun ManhuntApp(
                                 onDurationChange = viewModel::updateLobbyDuration,
                                 onHeadStartChange = viewModel::updateLobbyHeadStart,
                                 onGameModeChange = viewModel::updateLobbyGameMode,
+                                onStormShrinkModeChange = viewModel::updateLobbyStormShrinkMode,
+                                onStormWaveIntervalChange = viewModel::updateLobbyStormWaveInterval,
+                                onStormShrinkPercentChange = viewModel::updateLobbyStormShrinkPercent,
+                                onStormMinRadiusChange = viewModel::updateLobbyStormMinRadius,
                                 onBoundaryModeChange = viewModel::updateLobbyBoundaryMode,
                                 onBoundaryCenterChange = viewModel::updateLobbyBoundaryCenter,
                                 onRadiusChange = viewModel::updateLobbyRadius,

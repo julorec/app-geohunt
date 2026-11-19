@@ -21,9 +21,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -118,97 +119,86 @@ fun LobbyScreen(
     ) {
         TopographicScreenBackdrop()
 
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 620.dp),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .widthIn(max = 620.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // 1. Clean Identity & GPS Top Bar
-            item {
-                HomeIdentityTopBar(
-                    callsign = preferences.callsign,
-                    avatarData = preferences.avatarData,
-                    serverSyncState = serverSyncState,
-                    hasLocationPermission = hasLocationPermission,
-                    liveGps = liveGps,
-                    onRefreshServerSync = onRefreshServerSync,
-                    onGpsClick = {
-                        if (!hasLocationPermission) {
-                            permissionLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                )
+            HomeIdentityTopBar(
+                callsign = preferences.callsign,
+                avatarData = preferences.avatarData,
+                serverSyncState = serverSyncState,
+                hasLocationPermission = hasLocationPermission,
+                liveGps = liveGps,
+                onRefreshServerSync = onRefreshServerSync,
+                onGpsClick = {
+                    if (!hasLocationPermission) {
+                        permissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
                             )
-                        } else {
-                            onCenterOnGps()
-                        }
+                        )
+                    } else {
+                        onCenterOnGps()
                     }
-                )
-            }
+                }
+            )
 
-            // 2. Matte Topographic Hero Banner
-            item {
-                ManhuntTopoHeroBanner(
-                    isOnline = isOnline,
-                    liveGps = liveGps,
-                    modifier = Modifier.testTag("home_hero_banner")
-                )
-            }
+            // 2. Compact Matte Topographic Hero Banner
+            ManhuntTopoHeroBanner(
+                isOnline = isOnline,
+                liveGps = liveGps,
+                modifier = Modifier.testTag("home_hero_banner")
+            )
 
             // 3. Optional Supabase APK Update Banner
             if (optionalUpdate != null) {
-                item {
-                    OptionalUpdateBanner(
-                        info = optionalUpdate,
-                        onDownloadClick = onDownloadUpdate,
-                        onDismiss = onDismissUpdateBanner
-                    )
-                }
+                OptionalUpdateBanner(
+                    info = optionalUpdate,
+                    onDownloadClick = onDownloadUpdate,
+                    onDismiss = onDismissUpdateBanner
+                )
             }
 
             // 4. Offline Sync Notice (only when disconnected)
             if (!isOnline) {
-                item {
-                    OfflineSyncNoticeBanner(
-                        serverSyncState = serverSyncState,
-                        onRetry = onRefreshServerSync
-                    )
-                }
+                OfflineSyncNoticeBanner(
+                    serverSyncState = serverSyncState,
+                    onRetry = onRefreshServerSync
+                )
             }
 
             // 5. Clean Action Hierarchy: Primary Host Card + Secondary Join Button below
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HostMatchHeroCard(
-                        enabled = isOnline,
-                        onClick = onOpenHostSalon,
-                        modifier = Modifier.testTag("host_match_card")
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HostMatchHeroCard(
+                    enabled = isOnline,
+                    onClick = onOpenHostSalon,
+                    modifier = Modifier.testTag("host_match_card")
+                )
 
-                    JoinMatchSecondaryButton(
-                        enabled = isOnline,
-                        onClick = onOpenJoinScreen,
-                        modifier = Modifier.testTag("join_match_card")
-                    )
-                }
+                JoinMatchSecondaryButton(
+                    enabled = isOnline,
+                    onClick = onOpenJoinScreen,
+                    modifier = Modifier.testTag("join_match_card")
+                )
             }
 
             // 6. Clean Progression & Ranking Card
-            item {
-                AgentProgressionCard(
-                    level = level,
-                    xpInLevel = xpInLevel,
-                    xpRemaining = xpRemaining,
-                    matchesPlayed = matchesPlayed,
-                    matchesWon = matchesWon,
-                    userRank = userRank,
-                    onClick = onOpenLeaderboard,
-                    modifier = Modifier.testTag("home_stats_card")
-                )
-            }
+            AgentProgressionCard(
+                level = level,
+                xpInLevel = xpInLevel,
+                xpRemaining = xpRemaining,
+                matchesPlayed = matchesPlayed,
+                matchesWon = matchesWon,
+                userRank = userRank,
+                onClick = onOpenLeaderboard,
+                modifier = Modifier.testTag("home_stats_card")
+            )
         }
     }
 }
@@ -239,7 +229,7 @@ private fun HomeIdentityTopBar(
                 callsign = callsign,
                 avatarData = avatarData,
                 borderColor = SurfaceBorder,
-                size = 44.dp
+                size = 40.dp
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -398,7 +388,7 @@ private fun HostMatchHeroCard(
     val accent = if (enabled) RunnerEmerald else TextMuted
     val container = if (enabled) RunnerEmeraldContainer else RadarSlate
     val borderColor = if (enabled) RunnerEmerald.copy(alpha = 0.22f) else SurfaceBorder
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(18.dp)
 
     Surface(
         color = container,
@@ -412,14 +402,14 @@ private fun HostMatchHeroCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 22.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(54.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .background(if (enabled) RunnerEmerald.copy(alpha = 0.14f) else ElevatedSlate),
                 contentAlignment = Alignment.Center
             ) {
@@ -427,17 +417,17 @@ private fun HostMatchHeroCard(
                     imageVector = Icons.Default.AddCircleOutline,
                     contentDescription = stringResource(R.string.home_host_title),
                     tint = accent,
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(24.dp)
                 )
             }
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = stringResource(R.string.home_host_title),
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = if (enabled) TextPrimary else TextSecondary,
                     maxLines = 1,
@@ -449,16 +439,16 @@ private fun HostMatchHeroCard(
                     } else {
                         stringResource(R.string.home_server_required)
                     },
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(34.dp)
                     .clip(CircleShape)
                     .background(if (enabled) RunnerEmerald.copy(alpha = 0.16f) else ElevatedSlate),
                 contentAlignment = Alignment.Center
@@ -467,7 +457,7 @@ private fun HostMatchHeroCard(
                     imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                     contentDescription = null,
                     tint = accent,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
@@ -481,14 +471,14 @@ private fun JoinMatchSecondaryButton(
     modifier: Modifier = Modifier
 ) {
     val accent = if (enabled) TacticalAmber else TextMuted
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(16.dp)
 
     Surface(
         color = RadarSlate,
         shape = shape,
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 62.dp)
+            .defaultMinSize(minHeight = 56.dp)
             .border(width = 1.dp, color = SurfaceBorder, shape = shape)
             .clip(shape)
             .clickable(enabled = enabled, onClick = onClick)
@@ -496,14 +486,14 @@ private fun JoinMatchSecondaryButton(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(13.dp))
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
                     .background(if (enabled) TacticalAmberContainer else ElevatedSlate),
                 contentAlignment = Alignment.Center
             ) {
@@ -511,17 +501,17 @@ private fun JoinMatchSecondaryButton(
                     imageVector = Icons.Default.QrCodeScanner,
                     contentDescription = stringResource(R.string.home_join_title),
                     tint = accent,
-                    modifier = Modifier.size(21.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 Text(
                     text = stringResource(R.string.home_join_title),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = if (enabled) TextPrimary else TextSecondary,
                     maxLines = 1,
@@ -544,7 +534,7 @@ private fun JoinMatchSecondaryButton(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
                 tint = TextSecondary,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(20.dp)
             )
         }
     }
@@ -566,7 +556,7 @@ private fun AgentProgressionCard(
         animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
         label = "xp_progress"
     )
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(18.dp)
 
     Surface(
         color = RadarSlate,
@@ -578,8 +568,8 @@ private fun AgentProgressionCard(
             .clickable(onClick = onClick)
     ) {
         Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -588,22 +578,22 @@ private fun AgentProgressionCard(
             ) {
                 Surface(
                     color = ElevatedSlate,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.border(
                         width = 1.dp,
                         color = SurfaceBorder,
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(10.dp)
                     )
                 ) {
                     Text(
                         text = "Niveau $level",
-                        style = MaterialTheme.typography.labelLarge.copy(
+                        style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.SemiBold
                         ),
                         color = TextPrimary,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
 
@@ -633,16 +623,14 @@ private fun AgentProgressionCard(
                 progress = { animatedProgress },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(5.dp)
+                    .height(4.dp)
                     .clip(CircleShape),
                 color = RunnerEmerald.copy(alpha = 0.85f),
                 trackColor = ElevatedSlate
             )
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 2.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 StatColumn(
@@ -651,7 +639,7 @@ private fun AgentProgressionCard(
                     modifier = Modifier.weight(1f)
                 )
                 VerticalDivider(
-                    modifier = Modifier.height(34.dp),
+                    modifier = Modifier.height(26.dp),
                     color = SurfaceBorder
                 )
                 StatColumn(
@@ -660,7 +648,7 @@ private fun AgentProgressionCard(
                     modifier = Modifier.weight(1f)
                 )
                 VerticalDivider(
-                    modifier = Modifier.height(34.dp),
+                    modifier = Modifier.height(26.dp),
                     color = SurfaceBorder
                 )
                 StatColumn(
@@ -672,7 +660,7 @@ private fun AgentProgressionCard(
 
             Text(
                 text = "Encore $xpRemaining XP avant le niveau ${level + 1}",
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
@@ -693,11 +681,11 @@ private fun StatColumn(
     Column(
         modifier = modifier.padding(horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.spacedBy(1.dp)
     ) {
         Text(
             text = value,
-            style = MaterialTheme.typography.headlineSmall.copy(
+            style = MaterialTheme.typography.titleLarge.copy(
                 fontFamily = MonoFontFamily,
                 fontWeight = FontWeight.Bold
             ),
@@ -707,7 +695,7 @@ private fun StatColumn(
         )
         Text(
             text = label,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.labelSmall,
             color = TextSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

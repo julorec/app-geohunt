@@ -9,6 +9,7 @@ import com.example.domain.MatchConfig
 import com.example.domain.MatchOutcome
 import com.example.domain.PlayBoundaryMode
 import com.example.domain.PlayerRole
+import com.example.domain.StormShrinkMode
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -96,7 +97,12 @@ object SupabaseCodec {
         }
     }
 
-    fun encodeMatchUpsert(hostPlayerId: String, config: MatchConfig, status: String = "LOBBY"): JSONObject {
+    fun encodeMatchUpsert(
+        hostPlayerId: String,
+        config: MatchConfig,
+        status: String = "LOBBY",
+        includeStormDetails: Boolean = true
+    ): JSONObject {
         val polyArray = JSONArray().apply {
             config.boundaryPolygon.forEach { pt ->
                 put(JSONObject().apply {
@@ -121,6 +127,12 @@ object SupabaseCodec {
             put("ping_interval_seconds", config.pingIntervalSeconds)
             put("shrinking_zone_enabled", config.shrinkingZoneEnabled)
             put("captured_becomes_hunter", config.capturedBecomesHunter)
+            if (includeStormDetails) {
+                put("storm_shrink_mode", config.stormShrinkMode.name)
+                put("storm_wave_interval_seconds", config.stormWaveIntervalSeconds)
+                put("storm_shrink_percent", config.stormShrinkPercentPerWave)
+                put("storm_min_radius_meters", config.stormMinRadiusMeters)
+            }
         }
     }
 
@@ -240,6 +252,15 @@ object SupabaseCodec {
         }
         val myRole = players.firstOrNull { it.playerId == localPlayerId }?.role ?: PlayerRole.RUNNER
         val guestRole = players.firstOrNull { !it.isHost && it.playerId != hostPlayerId }?.role ?: PlayerRole.RUNNER
+        val initialRadius = row.optDouble("initial_radius_meters", 500.0)
+        val stormMode = StormShrinkMode.entries.firstOrNull {
+            it.name == row.optString("storm_shrink_mode", StormShrinkMode.WAVES.name)
+        } ?: StormShrinkMode.WAVES
+        val stormWaveInterval = row.optInt("storm_wave_interval_seconds", 120).coerceIn(60, 300)
+        val stormShrinkPercent = row.optInt("storm_shrink_percent", 15).coerceIn(5, 30)
+        val stormMinRadius = row.optDouble("storm_min_radius_meters", 100.0)
+            .coerceIn(30.0, (initialRadius - 25.0).coerceAtLeast(30.0))
+
         return MatchConfig(
             sessionCode = row.optString("session_code", "433454"),
             arenaName = row.optString("arena_name", "Salon en ligne"),
@@ -254,9 +275,13 @@ object SupabaseCodec {
             headStartSeconds = row.optInt("head_start_seconds", 20),
             pingIntervalSeconds = row.optInt("ping_interval_seconds", 30),
             boundaryMode = mode,
-            initialRadiusMeters = row.optDouble("initial_radius_meters", 500.0),
+            initialRadiusMeters = initialRadius,
             boundaryPolygon = poly,
             shrinkingZoneEnabled = row.optBoolean("shrinking_zone_enabled", false),
+            stormShrinkMode = stormMode,
+            stormWaveIntervalSeconds = stormWaveInterval,
+            stormShrinkPercentPerWave = stormShrinkPercent,
+            stormMinRadiusMeters = stormMinRadius,
             capturedBecomesHunter = row.optBoolean("captured_becomes_hunter", false),
             hunterCount = roster.count { it.role == PlayerRole.HUNTER },
             runnerCount = roster.count { it.role == PlayerRole.RUNNER }

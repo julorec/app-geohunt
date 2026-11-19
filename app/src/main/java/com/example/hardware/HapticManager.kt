@@ -33,6 +33,20 @@ class HapticManager(context: Context) {
         }
     }
 
+    fun pulseOutOfZoneAlert(enabled: Boolean) {
+        if (!enabled) return
+        val vib = vibrator ?: return
+        if (!vib.hasVibrator()) return
+        val timings = longArrayOf(0L, 200L, 90L, 200L, 90L, 280L)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val amplitudes = intArrayOf(0, 255, 0, 255, 0, 255)
+            vib.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
+        } else {
+            @Suppress("DEPRECATION")
+            vib.vibrate(timings, -1)
+        }
+    }
+
     fun pulseSuccess(enabled: Boolean) {
         if (!enabled) return
         vibrateMs(130L, 220)

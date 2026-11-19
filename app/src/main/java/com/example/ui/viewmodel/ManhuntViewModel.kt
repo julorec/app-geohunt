@@ -32,11 +32,13 @@ import com.example.domain.PlayBoundaryMode
 import com.example.domain.PlayerRole
 import com.example.domain.RemoteAgentSync
 import com.example.domain.SavedPlayZone
+import com.example.domain.StormShrinkMode
 import com.example.domain.defaultLobbyRoster
 import com.example.hardware.CompassTracker
 import com.example.hardware.GpsReading
 import com.example.hardware.HapticManager
 import com.example.hardware.LocationTracker
+import com.example.hardware.MatchAlertNotifier
 import com.example.hardware.OsmTileManager
 import com.example.ui.components.AvatarCodec
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +68,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     private val locationTracker = LocationTracker(application)
     private val compassTracker = CompassTracker(application)
     private val hapticManager = HapticManager(application)
+    private val alertNotifier = MatchAlertNotifier(application)
     val tileManager = OsmTileManager()
 
     private val engine = ManhuntEngine()
@@ -82,6 +85,8 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     private var lastGpsPushEpochMs: Long = 0L
     private var lastPushedPoint: GeoPoint? = null
     private var matchSavedForCurrentSession = false
+    private var wasLocalRunnerOutOfZone = false
+    private var lastOutOfZoneVibrationMs: Long = 0L
 
     val arenas: StateFlow<List<ArenaEntity>> = repository.arenas
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
@@ -281,6 +286,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                         accuracyMeters = reading.accuracyMeters
                     )
                     _liveMatch.value = updated
+                    handleOutOfZoneAlertTransition(updated)
 
                     val remoteMatchId = activeRemoteMatchId
                     val human = updated.humanAgent
@@ -507,7 +513,37 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateLobbyRadius(meters: Double) {
-        _lobbyConfig.update { it.copy(initialRadiusMeters = meters.coerceIn(100.0, 3000.0)) }
+        _lobbyConfig.update { current ->
+            val clampedRadius = meters.coerceIn(100.0, 3000.0)
+            val maxMin = (clampedRadius - 50.0).coerceAtLeast(50.0)
+            current.copy(
+                initialRadiusMeters = clampedRadius,
+                stormMinRadiusMeters = current.stormMinRadiusMeters.coerceIn(50.0, maxMin)
+            )
+        }
+        scheduleHostLobbySync()
+    }
+
+    fun updateLobbyStormShrinkMode(mode: StormShrinkMode) {
+        _lobbyConfig.update { it.copy(stormShrinkMode = mode) }
+        scheduleHostLobbySync()
+    }
+
+    fun updateLobbyStormWaveInterval(seconds: Int) {
+        _lobbyConfig.update { it.copy(stormWaveIntervalSeconds = seconds.coerceIn(60, 300)) }
+        scheduleHostLobbySync()
+    }
+
+    fun updateLobbyStormShrinkPercent(percent: Int) {
+        _lobbyConfig.update { it.copy(stormShrinkPercentPerWave = percent.coerceIn(5, 30)) }
+        scheduleHostLobbySync()
+    }
+
+    fun updateLobbyStormMinRadius(meters: Double) {
+        _lobbyConfig.update { current ->
+            val maxMin = (current.initialRadiusMeters - 50.0).coerceAtLeast(50.0)
+            current.copy(stormMinRadiusMeters = meters.coerceIn(50.0, maxMin))
+        }
         scheduleHostLobbySync()
     }
 
@@ -947,6 +983,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         _liveMatch.value = initial
+        handleOutOfZoneAlertTransition(initial)
 
         val isRemoteGuest = !matchConfig.isHost || initiatedByRemoteStart
 
@@ -987,6 +1024,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                 val prevCaptures = current.humanCapturesCount
                 val updated = engine.tick(current, remoteGuestMode = isRemoteGuest)
                 _liveMatch.value = updated
+                handleOutOfZoneAlertTransition(updated)
 
                 if (matchConfig.isHost) {
                     if (prevPhase == MatchPhase.PREPARATION && updated.phase == MatchPhase.HUNTING) {
@@ -1087,6 +1125,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                 applyRemoteLobbySnapshot(snap)
             }
             _liveMatch.value = merged
+            handleOutOfZoneAlertTransition(merged)
             val newPingSec = merged.pings.firstOrNull { !it.isOutOfZoneAlert }?.emittedAtSecond
             if (newPingSec != null && newPingSec != prevPingSec) {
                 hapticManager.pulsePing(preferences.value.hapticsEnabled)
@@ -1162,6 +1201,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                 outcome = MatchOutcome.ABORTED
             )
             _liveMatch.value = aborted
+            handleOutOfZoneAlertTransition(null)
             val remoteMatchId = activeRemoteMatchId
             if (remoteMatchId != null && supabaseService.isConfigured) {
                 viewModelScope.launch(Dispatchers.IO) {
@@ -1186,6 +1226,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         remoteMatchSyncJob?.cancel()
         val finishedState = _liveMatch.value
         _liveMatch.value = null
+        handleOutOfZoneAlertTransition(null)
         val remoteMatchId = activeRemoteMatchId ?: return
         val sessionCode = finishedState?.config?.sessionCode ?: _lobbyConfig.value.sessionCode
         val isHost = finishedState?.config?.isHost ?: _lobbyConfig.value.isHost
@@ -1224,7 +1265,35 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         tickJob?.cancel()
         remoteMatchSyncJob?.cancel()
         _liveMatch.value = null
+        handleOutOfZoneAlertTransition(null)
         leaveSalon()
+    }
+
+    private fun handleOutOfZoneAlertTransition(state: LiveMatchState?) {
+        val human = state?.humanAgent
+        val isNowOutOfZone = state != null &&
+            state.phase != MatchPhase.FINISHED &&
+            human != null &&
+            human.role == PlayerRole.RUNNER &&
+            !human.captured &&
+            human.outOfZone
+
+        val now = System.currentTimeMillis()
+        if (isNowOutOfZone) {
+            if (!wasLocalRunnerOutOfZone) {
+                wasLocalRunnerOutOfZone = true
+                lastOutOfZoneVibrationMs = now
+                hapticManager.pulseOutOfZoneAlert(preferences.value.hapticsEnabled)
+                alertNotifier.showOutOfZoneRunnerAlert()
+            } else if (now - lastOutOfZoneVibrationMs >= 15_000L) {
+                lastOutOfZoneVibrationMs = now
+                hapticManager.pulseDanger(preferences.value.hapticsEnabled)
+            }
+        } else if (wasLocalRunnerOutOfZone) {
+            wasLocalRunnerOutOfZone = false
+            lastOutOfZoneVibrationMs = 0L
+            alertNotifier.clearOutOfZoneAlert()
+        }
     }
 
     private fun persistFinishedMatch(state: LiveMatchState) {
@@ -1356,6 +1425,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         super.onCleared()
         tickJob?.cancel()
         gpsJob?.cancel()
+        handleOutOfZoneAlertTransition(null)
         if (_liveMatch.value == null && activeRemoteMatchId != null) {
             leaveSalon()
         } else {

@@ -17,7 +17,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Thunderstorm
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalIconButton
@@ -34,10 +36,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import com.example.domain.GeoUtils
 import com.example.domain.LiveMatchState
 import com.example.domain.MatchPhase
 import com.example.domain.PlayerRole
+import com.example.domain.StormShrinkMode
 import com.example.ui.theme.ElevatedSlate
 import com.example.ui.theme.HunterCrimson
 import com.example.ui.theme.HunterCrimsonContainer
@@ -158,21 +162,84 @@ fun TopTacticalHud(
             }
         }
 
-        if (human?.role == PlayerRole.RUNNER && !human.captured && human.outOfZone) {
+        if (state.config.shrinkingZoneEnabled && state.phase == MatchPhase.HUNTING) {
+            val stormAccent = Color(0xFFA855F7)
+            val stormBg = Color(0xFF28193B).copy(alpha = 0.94f)
+            val stormText = when {
+                state.config.stormShrinkMode == StormShrinkMode.CONTINUOUS -> {
+                    "Tempête continue · Zone ${GeoUtils.formatDistance(state.currentZoneRadiusMeters)}"
+                }
+                state.isStormWaveShrinking -> {
+                    val left = state.stormNextWaveInSeconds ?: 0
+                    "Tempête en réduction (${left}s) · ${GeoUtils.formatDistance(state.currentZoneRadiusMeters)}"
+                }
+                state.stormNextWaveInSeconds != null -> {
+                    "Zone ${GeoUtils.formatDistance(state.currentZoneRadiusMeters)} · Vague dans ${GeoUtils.formatDuration(state.stormNextWaveInSeconds)}"
+                }
+                else -> {
+                    "Zone minimale · ${GeoUtils.formatDistance(state.currentZoneRadiusMeters)}"
+                }
+            }
             Surface(
-                color = HunterCrimsonContainer,
+                color = stormBg,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
-                    .border(1.dp, HunterCrimson.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                    .border(1.dp, stormAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                    .testTag("hud_storm_status_badge")
             ) {
-                Text(
-                    text = "Hors zone · Position révélée",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = HunterCrimson,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Thunderstorm,
+                        contentDescription = null,
+                        tint = stormAccent,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = stormText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        if (human?.role == PlayerRole.RUNNER && !human.captured && human.outOfZone) {
+            Surface(
+                color = HunterCrimsonContainer,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .border(1.5.dp, HunterCrimson.copy(alpha = 0.85f), RoundedCornerShape(12.dp))
+                    .testTag("hud_out_of_zone_warning")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = HunterCrimson,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Hors zone ! Visible par tous les chasseurs",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = HunterCrimson,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

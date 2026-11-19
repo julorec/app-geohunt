@@ -10,6 +10,7 @@ import com.example.domain.MatchQrCodec
 import com.example.domain.MatchOutcome
 import com.example.domain.PlayBoundaryMode
 import com.example.domain.PlayerRole
+import com.example.domain.StormShrinkMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -672,6 +673,115 @@ class ManhuntEngineTest {
         assertTrue(matchState.config.shrinkingZoneEnabled)
         assertFalse(matchState.config.capturedBecomesHunter)
         assertEquals(950.0, matchState.currentZoneRadiusMeters, 0.01)
+    }
+
+    @Test
+    fun stormWaveShrinkReducesProgressivelyOverOneMinuteAndClampsToMinRadius() {
+        val engine = ManhuntEngine()
+        val config = MatchConfig(
+            boundaryMode = PlayBoundaryMode.CIRCLE,
+            shrinkingZoneEnabled = true,
+            stormShrinkMode = StormShrinkMode.WAVES,
+            stormWaveIntervalSeconds = 120,
+            stormShrinkPercentPerWave = 20,
+            initialRadiusMeters = 1000.0,
+            stormMinRadiusMeters = 600.0,
+            durationSeconds = 900,
+            headStartSeconds = 0
+        )
+
+        // Before wave 1 (0..119s): constant at 1000m, previewing 800m target
+        val beforeWave = engine.computeStormZoneSnapshot(config, huntElapsedSeconds = 60)
+        assertEquals(1000.0, beforeWave.currentRadiusMeters, 0.01)
+        assertEquals(800.0, beforeWave.nextTargetRadiusMeters, 0.01)
+        assertFalse(beforeWave.isShrinkingNow)
+        assertEquals(60, beforeWave.nextWaveInSeconds)
+
+        // Halfway through wave 1 (120s + 30s = 150s): progressively at 900m
+        val midWave1 = engine.computeStormZoneSnapshot(config, huntElapsedSeconds = 150)
+        assertEquals(900.0, midWave1.currentRadiusMeters, 0.01)
+        assertEquals(800.0, midWave1.nextTargetRadiusMeters, 0.01)
+        assertTrue(midWave1.isShrinkingNow)
+        assertEquals(30, midWave1.nextWaveInSeconds)
+
+        // After wave 1 finishes (180s): settled at 800m, next target 640m (-20%)
+        val afterWave1 = engine.computeStormZoneSnapshot(config, huntElapsedSeconds = 180)
+        assertEquals(800.0, afterWave1.currentRadiusMeters, 0.01)
+        assertEquals(640.0, afterWave1.nextTargetRadiusMeters, 0.01)
+        assertFalse(afterWave1.isShrinkingNow)
+        assertEquals(60, afterWave1.nextWaveInSeconds)
+
+        // Halfway through wave 2 (240s + 30s = 270s): progressively at 720m
+        val midWave2 = engine.computeStormZoneSnapshot(config, huntElapsedSeconds = 270)
+        assertEquals(720.0, midWave2.currentRadiusMeters, 0.01)
+        assertEquals(640.0, midWave2.nextTargetRadiusMeters, 0.01)
+        assertTrue(midWave2.isShrinkingNow)
+
+        // After wave 3 (360s + 60s = 420s): clamped to minRadius = 600m
+        val clamped = engine.computeStormZoneSnapshot(config, huntElapsedSeconds = 420)
+        assertEquals(600.0, clamped.currentRadiusMeters, 0.01)
+        assertEquals(600.0, clamped.nextTargetRadiusMeters, 0.01)
+        assertFalse(clamped.isShrinkingNow)
+    }
+
+    @Test
+    fun stormContinuousShrinkReducesLinearlyToMinRadius() {
+        val engine = ManhuntEngine()
+        val config = MatchConfig(
+            boundaryMode = PlayBoundaryMode.CIRCLE,
+            shrinkingZoneEnabled = true,
+            stormShrinkMode = StormShrinkMode.CONTINUOUS,
+            initialRadiusMeters = 1000.0,
+            stormMinRadiusMeters = 200.0,
+            durationSeconds = 600,
+            headStartSeconds = 0
+        )
+
+        assertEquals(1000.0, engine.computeStormZoneSnapshot(config, 0).currentRadiusMeters, 0.01)
+        assertEquals(600.0, engine.computeStormZoneSnapshot(config, 300).currentRadiusMeters, 0.01)
+        assertEquals(200.0, engine.computeStormZoneSnapshot(config, 600).currentRadiusMeters, 0.01)
+        assertEquals(200.0, engine.computeStormZoneSnapshot(config, 900).currentRadiusMeters, 0.01)
+    }
+
+    @Test
+    fun stormWaveShrinkMarksRunnerOutOfZoneAndQrPreservesStormSettings() {
+        val engine = ManhuntEngine()
+        val center = GeoPoint(48.8566, 2.3522)
+        val config = MatchConfig(
+            sessionCode = "991122",
+            center = center,
+            playerRole = PlayerRole.RUNNER,
+            lobbyPlayers = twoPlayerRoster(PlayerRole.RUNNER),
+            boundaryMode = PlayBoundaryMode.CIRCLE,
+            shrinkingZoneEnabled = true,
+            stormShrinkMode = StormShrinkMode.WAVES,
+            stormWaveIntervalSeconds = 60,
+            stormShrinkPercentPerWave = 25,
+            initialRadiusMeters = 500.0,
+            stormMinRadiusMeters = 125.0,
+            durationSeconds = 600,
+            headStartSeconds = 0,
+            pingIntervalSeconds = 120
+        )
+
+        // Verify QR codec round-trip for storm settings
+        val encoded = MatchQrCodec.encode(config)
+        val decoded = MatchQrCodec.decode(encoded, joinerCallsign = "Guest")
+        assertEquals(StormShrinkMode.WAVES, decoded?.stormShrinkMode)
+        assertEquals(60, decoded?.stormWaveIntervalSeconds)
+        assertEquals(25, decoded?.stormShrinkPercentPerWave)
+        assertEquals(125.0, decoded?.stormMinRadiusMeters ?: 0.0, 0.01)
+
+        // Runner at 440m is initially inside 500m circle
+        var state = engine.createInitialMatch(config, random = Random(15))
+        state = engine.updateHumanPosition(state, GeoUtils.offsetPoint(center, 440.0, 90.0))
+        assertFalse(state.humanAgent?.outOfZone == true)
+
+        // Advance 120s (60s wait + 60s progressive wave shrink from 500m -> 375m)
+        repeat(120) { state = engine.tick(state, Random(15)) }
+        assertEquals(375.0, state.currentZoneRadiusMeters, 0.5)
+        assertTrue("Runner at 440m must be marked outOfZone after wave shrinks zone to 375m", state.humanAgent?.outOfZone == true)
+        assertTrue(state.pings.any { it.isOutOfZoneAlert && it.agentId == "human" })
     }
 }
 

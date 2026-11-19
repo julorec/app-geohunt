@@ -71,6 +71,12 @@ class SupabaseService(
         }
     }
 
+    private fun isUnknownStormColumnError(err: Throwable?): Boolean {
+        val msg = err?.message.orEmpty()
+        return msg.contains("PGRST204", ignoreCase = true) ||
+            msg.contains("storm_", ignoreCase = true)
+    }
+
     suspend fun registerOrSyncPlayer(
         playerId: String,
         callsign: String,
@@ -194,13 +200,21 @@ class SupabaseService(
         upsertPlayerProfile(hostPlayerId, config.playerCallsign, config.playerRole.labelFr, hostAvatarData)
         cleanupStaleMatches()
 
-        val matchPayload = SupabaseCodec.encodeMatchUpsert(hostPlayerId, config, status = "LOBBY").toString()
+        val matchPayload = SupabaseCodec.encodeMatchUpsert(hostPlayerId, config, status = "LOBBY", includeStormDetails = true).toString()
         val matchRequest = baseRequestBuilder("${credentials.restBaseUrl}/matches?on_conflict=session_code")
             .header("Prefer", "resolution=merge-duplicates,return=representation")
             .post(matchPayload.toRequestBody(jsonMediaType))
             .build()
 
-        val matchRes = execute(matchRequest)
+        var matchRes = execute(matchRequest)
+        if (matchRes.isFailure && isUnknownStormColumnError(matchRes.exceptionOrNull())) {
+            val legacyPayload = SupabaseCodec.encodeMatchUpsert(hostPlayerId, config, status = "LOBBY", includeStormDetails = false).toString()
+            val legacyRequest = baseRequestBuilder("${credentials.restBaseUrl}/matches?on_conflict=session_code")
+                .header("Prefer", "resolution=merge-duplicates,return=representation")
+                .post(legacyPayload.toRequestBody(jsonMediaType))
+                .build()
+            matchRes = execute(legacyRequest)
+        }
         if (matchRes.isFailure) return Result.failure(matchRes.exceptionOrNull()!!)
         val matchArr = JSONArray(matchRes.getOrThrow())
         val matchRow = matchArr.optJSONObject(0)
@@ -536,12 +550,21 @@ class SupabaseService(
         execute(agentsReq).getOrElse { return Result.failure(it) }
 
         val status = if (hasHeadStart) "PREPARATION" else "HUNTING"
-        val matchPatch = SupabaseCodec.encodeMatchUpsert(hostPlayerId, config, status = status).toString()
+        val matchPatch = SupabaseCodec.encodeMatchUpsert(hostPlayerId, config, status = status, includeStormDetails = true).toString()
         val matchReq = baseRequestBuilder("${credentials.restBaseUrl}/matches?id=eq.$matchId")
             .header("Prefer", "return=minimal")
             .patch(matchPatch.toRequestBody(jsonMediaType))
             .build()
-        execute(matchReq).getOrElse { return Result.failure(it) }
+        var patchRes = execute(matchReq)
+        if (patchRes.isFailure && isUnknownStormColumnError(patchRes.exceptionOrNull())) {
+            val legacyPatch = SupabaseCodec.encodeMatchUpsert(hostPlayerId, config, status = status, includeStormDetails = false).toString()
+            val legacyReq = baseRequestBuilder("${credentials.restBaseUrl}/matches?id=eq.$matchId")
+                .header("Prefer", "return=minimal")
+                .patch(legacyPatch.toRequestBody(jsonMediaType))
+                .build()
+            patchRes = execute(legacyReq)
+        }
+        patchRes.getOrElse { return Result.failure(it) }
 
         val rpcPayload = JSONObject().apply {
             put("p_match_id", matchId)
