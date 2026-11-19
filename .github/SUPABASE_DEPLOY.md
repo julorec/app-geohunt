@@ -33,4 +33,4 @@ Sur votre dépôt GitHub, ouvrez **Settings → Secrets and variables → Action
    - `version_name` : ex. `1.2` (sinon auto-généré `1.<code>`)
    - `min_supported_version_code` : vide pour une MAJ facultative (bandeau), ou `latest` pour forcer une MAJ obligatoire (écran bloquant)
    - `release_notes` : texte affiché aux joueurs
-4. Cliquez sur **Run workflow** : une fois terminé, l'APK est hébergé sur Supabase et tous les joueurs voient la mise à jour directement dans l'application.
+4. Cliquez sur **Run workflow** : une fois terminé, le nouvel APK est hébergé sur Supabase, la table `app_releases` est mise à jour et **toutes les anciennes versions APK sont automatiquement supprimées du bucket `app-releases`** pour économiser votre stockage.

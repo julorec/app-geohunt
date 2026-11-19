@@ -103,7 +103,7 @@ jobs:
           RESP_FILE=$(mktemp)
           HTTP_CODE=$(curl -sS -o "$RESP_FILE" -w "%{http_code}" \
             "${AUTH_ARGS[@]}" \
-            "${CLEAN_SUPABASE_URL}/rest/v1/app_releases?id=eq.android&select=latest_version_code,min_supported_version_code")
+            "${CLEAN_SUPABASE_URL}/rest/v1/app_releases?id=eq.android&select=latest_version_code,min_supported_version_code,storage_path")
 
           BODY=$(cat "$RESP_FILE")
           rm -f "$RESP_FILE"
@@ -120,6 +120,8 @@ jobs:
 
           CURRENT_LATEST=$(echo "$BODY" | jq -r '.[0].latest_version_code // 1')
           CURRENT_MIN=$(echo "$BODY" | jq -r '.[0].min_supported_version_code // 1')
+          PREVIOUS_STORAGE_PATH=$(echo "$BODY" | jq -r '.[0].storage_path // ""')
+          PREVIOUS_STORAGE_PATH="${PREVIOUS_STORAGE_PATH#/}"
 
           NEXT_CODE=$((CURRENT_LATEST + 1))
           if [ -n "$INPUT_VERSION_NAME" ]; then
@@ -146,6 +148,7 @@ jobs:
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "min_supported=${NEXT_MIN}" >> "$GITHUB_OUTPUT"
           echo "storage_path=${STORAGE_PATH}" >> "$GITHUB_OUTPUT"
+          echo "previous_storage_path=${PREVIOUS_STORAGE_PATH}" >> "$GITHUB_OUTPUT"
 
           echo "Version actuelle=${CURRENT_LATEST} -> Prochaine versionCode=${NEXT_CODE} (versionName=${VERSION_NAME}, minSupported=${NEXT_MIN})"
 
@@ -348,6 +351,92 @@ jobs:
             exit 1
           fi
           echo "Table public.app_releases mise à jour : ${BODY}"
+
+      - name: Prune old APK versions from Supabase Storage
+        env:
+          CURRENT_STORAGE_PATH: ${{ steps.version.outputs.storage_path }}
+          PREVIOUS_STORAGE_PATH: ${{ steps.version.outputs.previous_storage_path }}
+        run: |
+          AUTH_ARGS=(-H "apikey: ${CLEAN_SUPABASE_SERVICE_KEY}")
+          if [ "$AUTH_MODE" = "jwt" ]; then
+            AUTH_ARGS+=(-H "Authorization: Bearer ${CLEAN_SUPABASE_SERVICE_KEY}")
+          fi
+
+          OLD_FILES="[]"
+
+          # 1. Lister tous les anciens APK dans le dossier android/
+          RESP_FILE=$(mktemp)
+          HTTP_CODE=$(curl -sS -o "$RESP_FILE" -w "%{http_code}" -X POST \
+            "${AUTH_ARGS[@]}" \
+            -H "Content-Type: application/json" \
+            -d '{"prefix":"android","limit":100,"offset":0,"sortBy":{"column":"created_at","order":"desc"}}' \
+            "${CLEAN_SUPABASE_URL}/storage/v1/object/list/app-releases")
+          BODY=$(cat "$RESP_FILE")
+          rm -f "$RESP_FILE"
+
+          if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
+            ANDROID_OLD=$(echo "$BODY" | jq -c --arg cur "$CURRENT_STORAGE_PATH" '
+              [ .[] | select(.id != null and (.name | endswith(".apk"))) | ("android/" + .name) | select(. != $cur) ]
+            ')
+            OLD_FILES=$(jq -cn --argjson a "$OLD_FILES" --argjson b "$ANDROID_OLD" '$a + $b')
+          else
+            echo "::warning::Impossible de lister android/ dans app-releases (HTTP ${HTTP_CODE}) : ${BODY}"
+          fi
+
+          # 2. Lister d'éventuels anciens APK placés à la racine du bucket
+          RESP_FILE=$(mktemp)
+          HTTP_CODE=$(curl -sS -o "$RESP_FILE" -w "%{http_code}" -X POST \
+            "${AUTH_ARGS[@]}" \
+            -H "Content-Type: application/json" \
+            -d '{"prefix":"","limit":100,"offset":0,"sortBy":{"column":"created_at","order":"desc"}}' \
+            "${CLEAN_SUPABASE_URL}/storage/v1/object/list/app-releases")
+          BODY=$(cat "$RESP_FILE")
+          rm -f "$RESP_FILE"
+
+          if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
+            ROOT_OLD=$(echo "$BODY" | jq -c --arg cur "$CURRENT_STORAGE_PATH" '
+              [ .[] | select(.id != null and (.name | endswith(".apk"))) | .name | select(. != $cur) ]
+            ')
+            OLD_FILES=$(jq -cn --argjson a "$OLD_FILES" --argjson b "$ROOT_OLD" '$a + $b')
+          fi
+
+          # 3. Inclure aussi l'ancien storage_path enregistré en base s'il diffère
+          if [ -n "$PREVIOUS_STORAGE_PATH" ] && [ "$PREVIOUS_STORAGE_PATH" != "$CURRENT_STORAGE_PATH" ]; then
+            OLD_FILES=$(jq -cn --argjson a "$OLD_FILES" --arg p "$PREVIOUS_STORAGE_PATH" '$a + [$p]')
+          fi
+
+          OLD_FILES=$(echo "$OLD_FILES" | jq -c 'unique')
+          COUNT=$(echo "$OLD_FILES" | jq 'length')
+
+          if [ "$COUNT" -eq 0 ]; then
+            echo "Aucune ancienne version APK à supprimer dans Supabase Storage."
+            exit 0
+          fi
+
+          echo "Suppression de ${COUNT} ancienne(s) version(s) APK dans app-releases : ${OLD_FILES}"
+          DELETE_PAYLOAD=$(jq -cn --argjson prefixes "$OLD_FILES" '{prefixes: $prefixes}')
+
+          RESP_FILE=$(mktemp)
+          HTTP_CODE=$(curl -sS -o "$RESP_FILE" -w "%{http_code}" -X DELETE \
+            "${AUTH_ARGS[@]}" \
+            -H "Content-Type: application/json" \
+            -d "$DELETE_PAYLOAD" \
+            "${CLEAN_SUPABASE_URL}/storage/v1/object/app-releases")
+          BODY=$(cat "$RESP_FILE")
+          rm -f "$RESP_FILE"
+
+          if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
+            echo "Anciennes versions supprimées avec succès du stockage Supabase."
+          else
+            echo "::warning::Suppression par lot échouée (HTTP ${HTTP_CODE}) : ${BODY}. Tentative fichier par fichier..."
+            echo "$OLD_FILES" | jq -r '.[]' | while IFS= read -r OLD_PATH; do
+              [ -z "$OLD_PATH" ] && continue
+              SINGLE_CODE=$(curl -sS -o /dev/null -w "%{http_code}" -X DELETE \
+                "${AUTH_ARGS[@]}" \
+                "${CLEAN_SUPABASE_URL}/storage/v1/object/app-releases/${OLD_PATH}")
+              echo "DELETE ${OLD_PATH} -> HTTP ${SINGLE_CODE}"
+            done
+          fi
 
       - name: Upload APK as GitHub Actions Artifact
         uses: actions/upload-artifact@v4
