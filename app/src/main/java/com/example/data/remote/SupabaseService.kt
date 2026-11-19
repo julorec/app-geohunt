@@ -46,11 +46,14 @@ class SupabaseService(
         get() = credentials.isConfigured
 
     private fun baseRequestBuilder(url: String): Request.Builder {
-        return Request.Builder()
+        val builder = Request.Builder()
             .url(url)
             .header("apikey", credentials.anonKey)
-            .header("Authorization", "Bearer ${credentials.anonKey}")
             .header("Content-Type", "application/json")
+        if (credentials.anonKey.count { it == '.' } == 2) {
+            builder.header("Authorization", "Bearer ${credentials.anonKey}")
+        }
+        return builder
     }
 
     private suspend fun execute(request: Request): Result<String> = withContext(Dispatchers.IO) {
