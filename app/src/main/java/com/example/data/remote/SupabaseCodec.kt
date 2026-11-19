@@ -256,7 +256,7 @@ object SupabaseCodec {
         val stormMode = StormShrinkMode.entries.firstOrNull {
             it.name == row.optString("storm_shrink_mode", StormShrinkMode.WAVES.name)
         } ?: StormShrinkMode.WAVES
-        val stormWaveInterval = row.optInt("storm_wave_interval_seconds", 120).coerceIn(60, 300)
+        val stormWaveInterval = row.optInt("storm_wave_interval_seconds", 120).coerceIn(30, 300)
         val stormShrinkPercent = row.optInt("storm_shrink_percent", 15).coerceIn(5, 30)
         val stormMinRadius = row.optDouble("storm_min_radius_meters", 100.0)
             .coerceIn(30.0, (initialRadius - 25.0).coerceAtLeast(30.0))

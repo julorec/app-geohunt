@@ -704,24 +704,38 @@ class ManhuntEngineTest {
         assertTrue(midWave1.isShrinkingNow)
         assertEquals(30, midWave1.nextWaveInSeconds)
 
-        // After wave 1 finishes (180s): settled at 800m, next target 640m (-20%)
+        // Immediately after wave 1 finishes (180s): settled at 800m and waits FULL 120s delay before wave 2
         val afterWave1 = engine.computeStormZoneSnapshot(config, huntElapsedSeconds = 180)
         assertEquals(800.0, afterWave1.currentRadiusMeters, 0.01)
         assertEquals(640.0, afterWave1.nextTargetRadiusMeters, 0.01)
         assertFalse(afterWave1.isShrinkingNow)
-        assertEquals(60, afterWave1.nextWaveInSeconds)
+        assertEquals(120, afterWave1.nextWaveInSeconds)
 
-        // Halfway through wave 2 (240s + 30s = 270s): progressively at 720m
-        val midWave2 = engine.computeStormZoneSnapshot(config, huntElapsedSeconds = 270)
+        // Still waiting at 240s (60s into full post-wave delay): still 800m, 60s left before wave 2
+        val waitingBeforeWave2 = engine.computeStormZoneSnapshot(config, huntElapsedSeconds = 240)
+        assertEquals(800.0, waitingBeforeWave2.currentRadiusMeters, 0.01)
+        assertFalse(waitingBeforeWave2.isShrinkingNow)
+        assertEquals(60, waitingBeforeWave2.nextWaveInSeconds)
+
+        // Halfway through wave 2 (300s + 30s = 330s): progressively at 720m
+        val midWave2 = engine.computeStormZoneSnapshot(config, huntElapsedSeconds = 330)
         assertEquals(720.0, midWave2.currentRadiusMeters, 0.01)
         assertEquals(640.0, midWave2.nextTargetRadiusMeters, 0.01)
         assertTrue(midWave2.isShrinkingNow)
+        assertEquals(30, midWave2.nextWaveInSeconds)
 
-        // After wave 3 (360s + 60s = 420s): clamped to minRadius = 600m
-        val clamped = engine.computeStormZoneSnapshot(config, huntElapsedSeconds = 420)
+        // After wave 3 completes (3 * 180s = 540s): clamped to minRadius = 600m
+        val clamped = engine.computeStormZoneSnapshot(config, huntElapsedSeconds = 540)
         assertEquals(600.0, clamped.currentRadiusMeters, 0.01)
         assertEquals(600.0, clamped.nextTargetRadiusMeters, 0.01)
         assertFalse(clamped.isShrinkingNow)
+
+        // Verify short 30s delay also waits full 30s after 60s shrink (cycle = 90s)
+        val fastConfig = config.copy(stormWaveIntervalSeconds = 30)
+        val afterFastWave1 = engine.computeStormZoneSnapshot(fastConfig, huntElapsedSeconds = 90)
+        assertEquals(800.0, afterFastWave1.currentRadiusMeters, 0.01)
+        assertFalse(afterFastWave1.isShrinkingNow)
+        assertEquals(30, afterFastWave1.nextWaveInSeconds)
     }
 
     @Test

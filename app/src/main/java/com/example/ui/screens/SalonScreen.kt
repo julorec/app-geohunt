@@ -185,18 +185,19 @@ fun SalonScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f).padding(end = 8.dp)
                 ) {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("salon_back_button")) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(52.dp).testTag("salon_back_button")) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Retour",
-                            tint = TextPrimary
+                            tint = TextPrimary,
+                            modifier = Modifier.size(26.dp)
                         )
                     }
                     Spacer(Modifier.width(4.dp))
                     Column {
                         Text(
                             text = if (config.isHost) "Salon" else "Salon de ${config.hostCallsign}",
-                            style = MaterialTheme.typography.headlineSmall,
+                            style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary,
                             maxLines = 1,
@@ -205,7 +206,8 @@ fun SalonScreen(
                         if (!config.isHost) {
                             Text(
                                 text = "Rôle : ${config.playerRole.labelFr}",
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
                                 color = if (config.playerRole == PlayerRole.HUNTER) HunterCrimson else RunnerEmerald,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -283,10 +285,10 @@ fun SalonScreen(
                         ) {
                             Text(
                                 text = formattedCode,
-                                fontSize = 30.sp,
+                                fontSize = 34.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = TextPrimary,
-                                letterSpacing = 2.sp
+                                letterSpacing = 2.5.sp
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -512,30 +514,30 @@ fun SalonScreen(
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .defaultMinSize(minHeight = 82.dp)
-                                            .clip(RoundedCornerShape(14.dp))
+                                            .defaultMinSize(minHeight = 92.dp)
+                                            .clip(RoundedCornerShape(16.dp))
                                             .background(if (selected) modeContainer else ElevatedSlate)
                                             .border(
-                                                width = if (selected) 1.5.dp else 1.dp,
+                                                width = if (selected) 1.8.dp else 1.dp,
                                                 color = if (selected) modeAccent else SurfaceBorder,
-                                                shape = RoundedCornerShape(14.dp)
+                                                shape = RoundedCornerShape(16.dp)
                                             )
                                             .clickable(enabled = config.isHost) { onGameModeChange(mode) }
-                                            .padding(horizontal = 8.dp, vertical = 12.dp)
+                                            .padding(horizontal = 8.dp, vertical = 14.dp)
                                             .testTag("salon_game_mode_${mode.name.lowercase()}"),
                                         horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Icon(
                                             imageVector = modeIcon,
                                             contentDescription = mode.labelFr,
                                             tint = if (selected) modeAccent else TextSecondary,
-                                            modifier = Modifier.size(22.dp)
+                                            modifier = Modifier.size(26.dp)
                                         )
                                         Text(
                                             text = mode.labelFr,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                                             color = if (selected) modeAccent else TextPrimary,
                                             maxLines = 1,
                                             softWrap = false,
@@ -552,56 +554,57 @@ fun SalonScreen(
                             }
                             Surface(
                                 color = activeContainer.copy(alpha = 0.55f),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .border(1.dp, activeAccent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                    .border(1.dp, activeAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                             ) {
                                 Text(
                                     text = activeGameMode.descriptionFr,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = TextPrimary,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
                                 )
                             }
 
                             if (activeGameMode == GameMode.STORM) {
                                 HorizontalDivider(color = SurfaceBorder)
 
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text(
                                         text = "Type de rétrécissement",
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = TextPrimary
                                     )
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         StormShrinkMode.entries.forEach { shrinkMode ->
                                             val isSelected = config.stormShrinkMode == shrinkMode
                                             Box(
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .defaultMinSize(minHeight = 48.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .defaultMinSize(minHeight = 54.dp)
+                                                    .clip(RoundedCornerShape(14.dp))
                                                     .background(if (isSelected) stormContainer else ElevatedSlate)
                                                     .border(
-                                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                                        width = if (isSelected) 1.8.dp else 1.dp,
                                                         color = if (isSelected) stormAccent else SurfaceBorder,
-                                                        shape = RoundedCornerShape(12.dp)
+                                                        shape = RoundedCornerShape(14.dp)
                                                     )
                                                     .clickable(enabled = config.isHost) {
                                                         onStormShrinkModeChange(shrinkMode)
                                                     }
-                                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                                    .padding(horizontal = 14.dp, vertical = 12.dp)
                                                     .testTag("storm_mode_${shrinkMode.name.lowercase()}"),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Text(
                                                     text = shrinkMode.labelFr,
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
                                                     color = if (isSelected) stormAccent else TextPrimary,
                                                     maxLines = 1,
                                                     softWrap = false
@@ -611,30 +614,30 @@ fun SalonScreen(
                                     }
 
                                     if (config.stormShrinkMode == StormShrinkMode.WAVES) {
-                                        val waveSec = config.stormWaveIntervalSeconds.coerceIn(60, 300)
-                                        val waveLabel = if (waveSec % 60 == 0) {
-                                            "${waveSec / 60} min"
-                                        } else {
-                                            "${waveSec / 60}m ${waveSec % 60}s"
+                                        val waveSec = config.stormWaveIntervalSeconds.coerceIn(30, 300)
+                                        val waveLabel = when {
+                                            waveSec < 60 -> "${waveSec}s"
+                                            waveSec % 60 == 0 -> "${waveSec / 60} min"
+                                            else -> "${waveSec / 60}m ${waveSec % 60}s"
                                         }
                                         SalonSliderSetting(
                                             icon = Icons.Default.Timer,
                                             iconTint = stormAccent,
                                             iconBg = stormContainer,
-                                            title = "Vague toutes les",
+                                            title = "Délai entre vagues",
                                             valueText = waveLabel,
                                             value = waveSec.toFloat(),
-                                            range = 60f..300f,
-                                            steps = 15,
+                                            range = 30f..300f,
+                                            steps = 17,
                                             enabled = config.isHost,
                                             onValueChange = { raw ->
-                                                val snapped = ((raw / 15f).roundToInt() * 15).coerceIn(60, 300)
+                                                val snapped = ((raw / 15f).roundToInt() * 15).coerceIn(30, 300)
                                                 onStormWaveIntervalChange(snapped)
                                             }
                                         )
                                         Text(
-                                            text = "Chaque vague réduit progressivement la zone pendant 1 min jusqu'à sa nouvelle taille.",
-                                            style = MaterialTheme.typography.bodySmall,
+                                            text = "Chaque vague rétrécit la zone pendant 1 min, puis attend ce délai avant la suivante.",
+                                            style = MaterialTheme.typography.bodyMedium,
                                             color = TextSecondary
                                         )
 
@@ -823,25 +826,25 @@ fun SalonScreen(
                         Button(
                             onClick = onLaunchMatch,
                             enabled = canHostStart,
-                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = RunnerEmerald,
                                 contentColor = ObsidianBg,
                                 disabledContainerColor = ElevatedSlate,
                                 disabledContentColor = TextMuted
                             ),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(18.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 54.dp)
+                                .defaultMinSize(minHeight = 60.dp)
                                 .testTag("launch_hunt_button")
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null)
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(26.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = "Lancer la partie",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -854,7 +857,7 @@ fun SalonScreen(
                             } else {
                                 "Confirmez lorsque vous êtes prêt à commencer."
                             },
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = if (amIReady) RunnerEmerald else TextSecondary,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth()
@@ -862,28 +865,29 @@ fun SalonScreen(
                         Button(
                             onClick = onToggleReady,
                             enabled = isServerConnected,
-                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (amIReady) ElevatedSlate else RunnerEmerald,
                                 contentColor = if (amIReady) RunnerEmerald else ObsidianBg,
                                 disabledContainerColor = ElevatedSlate,
                                 disabledContentColor = TextMuted
                             ),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(18.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 54.dp)
+                                .defaultMinSize(minHeight = 60.dp)
                                 .testTag("guest_ready_toggle_button")
                         ) {
                             Icon(
                                 imageVector = if (amIReady) Icons.Default.CheckCircle else Icons.Default.HourglassTop,
-                                contentDescription = null
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp)
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = if (amIReady) "Prêt · Annuler" else "Je suis prêt",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -940,22 +944,23 @@ private fun LobbyPlayerRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 64.dp)
             .clickable(enabled = canHostEdit, onClick = onToggleRole)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
             .testTag("lobby_player_${player.id}"),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.weight(1f).padding(end = 8.dp)
         ) {
             PlayerAvatarCircle(
                 callsign = player.callsign,
                 avatarData = player.avatarData,
                 borderColor = roleAccent,
-                size = 42.dp
+                size = 46.dp
             )
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
@@ -964,7 +969,8 @@ private fun LobbyPlayerRow(
                 ) {
                     Text(
                         text = player.callsign,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
                         color = TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -973,7 +979,8 @@ private fun LobbyPlayerRow(
                     if (player.id == "human") {
                         Text(
                             text = "(toi)",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
                             color = RunnerEmerald,
                             maxLines = 1,
                             softWrap = false
@@ -986,11 +993,12 @@ private fun LobbyPlayerRow(
                         ) {
                             Text(
                                 text = "Hôte",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
                                 color = TacticalAmber,
                                 maxLines = 1,
                                 softWrap = false,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                             )
                         }
                     }
@@ -1004,19 +1012,19 @@ private fun LobbyPlayerRow(
                         modifier = Modifier.testTag("player_ready_badge_${player.id}")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
                                 imageVector = if (player.isReady) Icons.Default.CheckCircle else Icons.Default.HourglassTop,
                                 contentDescription = null,
                                 tint = readyColor,
-                                modifier = Modifier.size(12.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                             Text(
                                 text = if (player.isReady) "Prêt" else "En attente",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = readyColor,
                                 maxLines = 1,
@@ -1031,24 +1039,24 @@ private fun LobbyPlayerRow(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Surface(
                 color = if (player.role == PlayerRole.HUNTER) HunterCrimsonContainer else RunnerEmeraldContainer,
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(12.dp)
             ) {
                 Text(
                     text = player.role.labelFr,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
                     color = roleAccent,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                 )
             }
             if (canHostEdit) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(22.dp))
             }
             if (canRemove) {
-                IconButton(onClick = onRemove, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = "Retirer", tint = TextMuted, modifier = Modifier.size(18.dp))
+                IconButton(onClick = onRemove, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Retirer", tint = TextMuted, modifier = Modifier.size(20.dp))
                 }
             }
         }
@@ -1433,17 +1441,17 @@ private fun FullScreenPlayBoundaryEditor(
                 Button(
                     onClick = onDone,
                     colors = ButtonDefaults.buttonColors(containerColor = RunnerEmerald, contentColor = ObsidianBg),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 52.dp)
+                        .defaultMinSize(minHeight = 58.dp)
                         .testTag("confirm_boundary_button")
                 ) {
                     Text(
                         text = "Valider la limite",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -1457,7 +1465,8 @@ private fun FullScreenPlayBoundaryEditor(
 private fun SectionLabel(text: String) {
     Text(
         text = text,
-        style = MaterialTheme.typography.titleSmall,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
         color = TextSecondary,
         modifier = Modifier.padding(horizontal = 4.dp)
     )
@@ -1471,12 +1480,12 @@ private fun SalonIconBadge(
 ) {
     Box(
         modifier = Modifier
-            .size(38.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .size(42.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(bg),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -1489,24 +1498,25 @@ private fun SalonCodePillButton(
 ) {
     Surface(
         color = ElevatedSlate,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         modifier = modifier
-            .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .defaultMinSize(minHeight = 52.dp)
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 12.dp),
+                .padding(horizontal = 10.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
-            Icon(icon, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
+            Icon(icon, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(6.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
                 color = TextPrimary,
                 maxLines = 1,
                 softWrap = false
@@ -1528,7 +1538,7 @@ private fun SalonSliderSetting(
     enabled: Boolean,
     onValueChange: (Float) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1540,20 +1550,25 @@ private fun SalonSliderSetting(
                 modifier = Modifier.weight(1f).padding(end = 8.dp)
             ) {
                 SalonIconBadge(icon = icon, tint = iconTint, bg = iconBg)
-                Text(title, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary
+                )
             }
             Surface(
                 color = ElevatedSlate,
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(12.dp)
             ) {
                 Text(
                     text = valueText,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.titleSmall,
                     color = iconTint,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                 )
             }
         }

@@ -261,7 +261,7 @@ object MatchQrCodec {
             val stormMode = parts.getOrNull(16)?.let { s ->
                 StormShrinkMode.entries.firstOrNull { it.name == s }
             } ?: StormShrinkMode.WAVES
-            val stormWaveInterval = parts.getOrNull(17)?.toIntOrNull()?.coerceIn(60, 300) ?: 120
+            val stormWaveInterval = parts.getOrNull(17)?.toIntOrNull()?.coerceIn(30, 300) ?: 120
             val stormShrinkPercent = parts.getOrNull(18)?.toIntOrNull()?.coerceIn(5, 30) ?: 15
             val stormMinRadius = parts.getOrNull(19)?.toDoubleOrNull()?.coerceIn(30.0, (radius - 25.0).coerceAtLeast(30.0)) ?: 100.0
 

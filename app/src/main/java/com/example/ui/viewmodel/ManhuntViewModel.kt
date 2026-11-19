@@ -530,7 +530,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateLobbyStormWaveInterval(seconds: Int) {
-        _lobbyConfig.update { it.copy(stormWaveIntervalSeconds = seconds.coerceIn(60, 300)) }
+        _lobbyConfig.update { it.copy(stormWaveIntervalSeconds = seconds.coerceIn(30, 300)) }
         scheduleHostLobbySync()
     }
 

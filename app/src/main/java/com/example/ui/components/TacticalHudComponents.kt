@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import com.example.domain.GeoUtils
 import com.example.domain.LiveMatchState
@@ -67,36 +68,36 @@ fun TopTacticalHud(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Surface(
-            color = RadarSlate.copy(alpha = 0.94f),
-            shape = RoundedCornerShape(18.dp),
+            color = RadarSlate.copy(alpha = 0.95f),
+            shape = RoundedCornerShape(20.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, SurfaceBorder, RoundedCornerShape(18.dp))
+                .border(1.2.dp, SurfaceBorder, RoundedCornerShape(20.dp))
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(10.dp)
                                 .clip(CircleShape)
                                 .background(roleColor)
                         )
                         Text(
                             text = humanRole.labelFr,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             color = roleColor,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -109,8 +110,9 @@ fun TopTacticalHud(
                         } else {
                             GeoUtils.formatDuration(state.remainingSeconds)
                         },
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 32.sp,
+                        lineHeight = 36.sp,
+                        fontWeight = FontWeight.ExtraBold,
                         color = TextPrimary,
                         maxLines = 1,
                         softWrap = false
@@ -120,31 +122,32 @@ fun TopTacticalHud(
                 if (state.phase == MatchPhase.HUNTING) {
                     Surface(
                         color = ElevatedSlate,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.testTag("hud_next_ping_badge")
                     ) {
                         Text(
                             text = "Ping ${state.nextPingInSeconds}s",
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.titleMedium,
                             color = if (state.nextPingInSeconds <= 5) TacticalAmber else TelemetryCyan,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         )
                     }
                 } else if (state.phase == MatchPhase.PREPARATION) {
                     Surface(
                         color = ElevatedSlate,
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(14.dp)
                     ) {
                         Text(
                             text = "Avance fuyards",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             color = TacticalAmber,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         )
                     }
                 }
@@ -155,16 +158,20 @@ fun TopTacticalHud(
                         containerColor = ElevatedSlate,
                         contentColor = HunterCrimson
                     ),
-                    modifier = Modifier.size(48.dp).testTag("quit_match_button")
+                    modifier = Modifier.size(54.dp).testTag("quit_match_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Quitter la partie")
+                    Icon(
+                        Icons.AutoMirrored.Filled.ExitToApp,
+                        contentDescription = "Quitter la partie",
+                        modifier = Modifier.size(26.dp)
+                    )
                 }
             }
         }
 
         if (state.config.shrinkingZoneEnabled && state.phase == MatchPhase.HUNTING) {
             val stormAccent = Color(0xFFA855F7)
-            val stormBg = Color(0xFF28193B).copy(alpha = 0.94f)
+            val stormBg = Color(0xFF28193B).copy(alpha = 0.95f)
             val stormText = when {
                 state.config.stormShrinkMode == StormShrinkMode.CONTINUOUS -> {
                     "Tempête continue · Zone ${GeoUtils.formatDistance(state.currentZoneRadiusMeters)}"
@@ -182,28 +189,28 @@ fun TopTacticalHud(
             }
             Surface(
                 color = stormBg,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
-                    .border(1.dp, stormAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                    .border(1.2.dp, stormAccent.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
                     .testTag("hud_storm_status_badge")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Thunderstorm,
                         contentDescription = null,
                         tint = stormAccent,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = stormText,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         color = TextPrimary,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -214,28 +221,28 @@ fun TopTacticalHud(
         if (human?.role == PlayerRole.RUNNER && !human.captured && human.outOfZone) {
             Surface(
                 color = HunterCrimsonContainer,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
-                    .border(1.5.dp, HunterCrimson.copy(alpha = 0.85f), RoundedCornerShape(12.dp))
+                    .border(1.8.dp, HunterCrimson.copy(alpha = 0.9f), RoundedCornerShape(14.dp))
                     .testTag("hud_out_of_zone_warning")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Warning,
                         contentDescription = null,
                         tint = HunterCrimson,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                     Text(
                         text = "Hors zone ! Visible par tous les chasseurs",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         color = HunterCrimson,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -256,31 +263,31 @@ fun ProximityRadarBanner(
     val isHunter = human.role == PlayerRole.HUNTER
 
     Surface(
-        color = RadarSlate.copy(alpha = 0.95f),
-        shape = RoundedCornerShape(18.dp),
+        color = RadarSlate.copy(alpha = 0.96f),
+        shape = RoundedCornerShape(22.dp),
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, SurfaceBorder, RoundedCornerShape(18.dp))
+            .border(1.2.dp, SurfaceBorder, RoundedCornerShape(22.dp))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = if (isHunter) "Fuyards restants" else "En jeu",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "${state.activeRunnersCount} fuyard(s)",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
                     color = if (isHunter) TextPrimary else RunnerEmerald,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -291,22 +298,22 @@ fun ProximityRadarBanner(
                 if (state.phase == MatchPhase.HUNTING) {
                     Button(
                         onClick = onOpenCaptureCodeDialog,
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = HunterCrimson,
                             contentColor = TextPrimary
                         ),
                         modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
+                            .defaultMinSize(minHeight = 56.dp)
                             .testTag("open_capture_code_button")
                     ) {
-                        Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.size(6.dp))
+                        Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.size(8.dp))
                         Text(
                             text = "Attraper",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -314,14 +321,14 @@ fun ProximityRadarBanner(
                 } else {
                     Surface(
                         color = ElevatedSlate,
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(16.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.Timer, contentDescription = null, tint = TacticalAmber, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Timer, contentDescription = null, tint = TacticalAmber, modifier = Modifier.size(20.dp))
                             val headStartText = if (state.headStartRemainingSeconds >= 60) {
                                 GeoUtils.formatDuration(state.headStartRemainingSeconds)
                             } else {
@@ -329,7 +336,8 @@ fun ProximityRadarBanner(
                             }
                             Text(
                                 text = "Avance $headStartText",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
                                 color = TacticalAmber,
                                 maxLines = 1,
                                 softWrap = false
@@ -340,22 +348,22 @@ fun ProximityRadarBanner(
             } else {
                 Button(
                     onClick = onOpenRunnerCodeDialog,
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = RunnerEmerald,
                         contentColor = ObsidianBg
                     ),
                     modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
+                        .defaultMinSize(minHeight = 56.dp)
                         .testTag("runner_secret_code_button")
                 ) {
-                    Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(6.dp))
+                    Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.size(8.dp))
                     Text(
                         text = "Mon code",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
                         softWrap = false
                     )

@@ -539,7 +539,8 @@ class ManhuntEngine {
             }
 
             StormShrinkMode.WAVES -> {
-                val period = config.stormWaveIntervalSeconds.coerceAtLeast(STORM_WAVE_SHRINK_DURATION_SECONDS)
+                val waitDuration = config.stormWaveIntervalSeconds.coerceAtLeast(30)
+                val cycleDuration = waitDuration + STORM_WAVE_SHRINK_DURATION_SECONDS
                 val shrinkFraction = config.stormShrinkPercentPerWave.coerceIn(5, 30) / 100.0
 
                 fun radiusAfterWaves(waveCount: Int): Double {
@@ -550,54 +551,45 @@ class ManhuntEngine {
                     return r
                 }
 
-                if (t < period) {
-                    val firstTarget = radiusAfterWaves(1)
+                val completedWaves = t / cycleDuration
+                val offsetInCycle = t % cycleDuration
+                val radiusAtCycleStart = radiusAfterWaves(completedWaves)
+                val nextWaveTargetRadius = radiusAfterWaves(completedWaves + 1)
+
+                if (radiusAtCycleStart <= minR + 0.01) {
                     StormZoneSnapshot(
-                        currentRadiusMeters = initialR,
-                        nextTargetRadiusMeters = firstTarget,
+                        currentRadiusMeters = minR,
+                        nextTargetRadiusMeters = minR,
                         isShrinkingNow = false,
-                        nextWaveInSeconds = if (firstTarget < initialR - 0.5) period - t else null,
-                        activeWaveIndex = 0
+                        nextWaveInSeconds = null,
+                        activeWaveIndex = completedWaves
+                    )
+                } else if (offsetInCycle < waitDuration) {
+                    // Attente complète du délai avant de lancer la prochaine vague
+                    StormZoneSnapshot(
+                        currentRadiusMeters = radiusAtCycleStart,
+                        nextTargetRadiusMeters = nextWaveTargetRadius,
+                        isShrinkingNow = false,
+                        nextWaveInSeconds = if (nextWaveTargetRadius < radiusAtCycleStart - 0.5) {
+                            waitDuration - offsetInCycle
+                        } else {
+                            null
+                        },
+                        activeWaveIndex = completedWaves
                     )
                 } else {
-                    val waveIndex = t / period
-                    val offsetInCycle = t % period
-                    val radiusBeforeWave = radiusAfterWaves(waveIndex - 1)
-                    val radiusAfterWave = radiusAfterWaves(waveIndex)
-
-                    if (radiusBeforeWave <= minR + 0.01) {
-                        StormZoneSnapshot(
-                            currentRadiusMeters = minR,
-                            nextTargetRadiusMeters = minR,
-                            isShrinkingNow = false,
-                            nextWaveInSeconds = null,
-                            activeWaveIndex = waveIndex
-                        )
-                    } else if (offsetInCycle < STORM_WAVE_SHRINK_DURATION_SECONDS) {
-                        val shrinkProgress = offsetInCycle.toDouble() / STORM_WAVE_SHRINK_DURATION_SECONDS.toDouble()
-                        val currentR = (radiusBeforeWave + (radiusAfterWave - radiusBeforeWave) * shrinkProgress)
-                            .coerceAtLeast(minR)
-                        StormZoneSnapshot(
-                            currentRadiusMeters = currentR,
-                            nextTargetRadiusMeters = radiusAfterWave,
-                            isShrinkingNow = true,
-                            nextWaveInSeconds = STORM_WAVE_SHRINK_DURATION_SECONDS - offsetInCycle,
-                            activeWaveIndex = waveIndex
-                        )
-                    } else {
-                        val upcomingTarget = radiusAfterWaves(waveIndex + 1)
-                        StormZoneSnapshot(
-                            currentRadiusMeters = radiusAfterWave,
-                            nextTargetRadiusMeters = upcomingTarget,
-                            isShrinkingNow = false,
-                            nextWaveInSeconds = if (upcomingTarget < radiusAfterWave - 0.5) {
-                                period - offsetInCycle
-                            } else {
-                                null
-                            },
-                            activeWaveIndex = waveIndex
-                        )
-                    }
+                    // Réduction progressive pendant exactement 1 minute (60s)
+                    val shrinkElapsed = offsetInCycle - waitDuration
+                    val shrinkProgress = shrinkElapsed.toDouble() / STORM_WAVE_SHRINK_DURATION_SECONDS.toDouble()
+                    val currentR = (radiusAtCycleStart + (nextWaveTargetRadius - radiusAtCycleStart) * shrinkProgress)
+                        .coerceAtLeast(minR)
+                    StormZoneSnapshot(
+                        currentRadiusMeters = currentR,
+                        nextTargetRadiusMeters = nextWaveTargetRadius,
+                        isShrinkingNow = true,
+                        nextWaveInSeconds = STORM_WAVE_SHRINK_DURATION_SECONDS - shrinkElapsed,
+                        activeWaveIndex = completedWaves + 1
+                    )
                 }
             }
         }

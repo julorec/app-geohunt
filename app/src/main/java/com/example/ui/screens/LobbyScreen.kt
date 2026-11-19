@@ -124,8 +124,8 @@ fun LobbyScreen(
                 .fillMaxSize()
                 .widthIn(max = 620.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             // 1. Clean Identity & GPS Top Bar
             HomeIdentityTopBar(
@@ -229,13 +229,13 @@ private fun HomeIdentityTopBar(
                 callsign = callsign,
                 avatarData = avatarData,
                 borderColor = SurfaceBorder,
-                size = 40.dp
+                size = 44.dp
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = callsign,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary,
                     maxLines = 1,
@@ -256,11 +256,11 @@ private fun HomeIdentityTopBar(
                         imageVector = if (isConnected) Icons.Default.CloudDone else Icons.Default.CloudOff,
                         contentDescription = serverSyncState.labelFr,
                         tint = if (isConnected) RunnerEmerald else TacticalAmber,
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                     Text(
                         text = serverSyncState.labelFr,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelMedium,
                         color = TextSecondary,
                         maxLines = 1,
                         softWrap = false,
@@ -297,13 +297,13 @@ private fun HomeIdentityTopBar(
                     imageVector = if (hasLock) Icons.Default.GpsFixed else Icons.Default.GpsNotFixed,
                     contentDescription = stringResource(R.string.home_gps_status_desc),
                     tint = if (hasLock) RunnerEmerald else TacticalAmber,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(18.dp)
                 )
                 Text(
                     text = gpsText,
-                    style = MaterialTheme.typography.labelMedium.copy(
+                    style = MaterialTheme.typography.labelLarge.copy(
                         fontFamily = MonoFontFamily,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.SemiBold
                     ),
                     color = TextPrimary,
                     maxLines = 1,
@@ -395,7 +395,8 @@ private fun HostMatchHeroCard(
         shape = shape,
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, borderColor, shape)
+            .defaultMinSize(minHeight = 76.dp)
+            .border(1.2.dp, borderColor, shape)
             .clip(shape)
             .clickable(enabled = enabled, onClick = onClick)
     ) {
@@ -408,7 +409,7 @@ private fun HostMatchHeroCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(46.dp)
+                    .size(50.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(if (enabled) RunnerEmerald.copy(alpha = 0.14f) else ElevatedSlate),
                 contentAlignment = Alignment.Center
@@ -417,7 +418,7 @@ private fun HostMatchHeroCard(
                     imageVector = Icons.Default.AddCircleOutline,
                     contentDescription = stringResource(R.string.home_host_title),
                     tint = accent,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(28.dp)
                 )
             }
 
@@ -427,7 +428,7 @@ private fun HostMatchHeroCard(
             ) {
                 Text(
                     text = stringResource(R.string.home_host_title),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = if (enabled) TextPrimary else TextSecondary,
                     maxLines = 1,
@@ -439,7 +440,7 @@ private fun HostMatchHeroCard(
                     } else {
                         stringResource(R.string.home_server_required)
                     },
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -448,7 +449,7 @@ private fun HostMatchHeroCard(
 
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(38.dp)
                     .clip(CircleShape)
                     .background(if (enabled) RunnerEmerald.copy(alpha = 0.16f) else ElevatedSlate),
                 contentAlignment = Alignment.Center
@@ -457,7 +458,7 @@ private fun HostMatchHeroCard(
                     imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                     contentDescription = null,
                     tint = accent,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -478,22 +479,22 @@ private fun JoinMatchSecondaryButton(
         shape = shape,
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 56.dp)
-            .border(width = 1.dp, color = SurfaceBorder, shape = shape)
+            .defaultMinSize(minHeight = 64.dp)
+            .border(width = 1.2.dp, color = SurfaceBorder, shape = shape)
             .clip(shape)
             .clickable(enabled = enabled, onClick = onClick)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(11.dp))
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(if (enabled) TacticalAmberContainer else ElevatedSlate),
                 contentAlignment = Alignment.Center
             ) {
@@ -501,7 +502,7 @@ private fun JoinMatchSecondaryButton(
                     imageVector = Icons.Default.QrCodeScanner,
                     contentDescription = stringResource(R.string.home_join_title),
                     tint = accent,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
 
@@ -511,8 +512,8 @@ private fun JoinMatchSecondaryButton(
             ) {
                 Text(
                     text = stringResource(R.string.home_join_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                     color = if (enabled) TextPrimary else TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -523,7 +524,7 @@ private fun JoinMatchSecondaryButton(
                     } else {
                         stringResource(R.string.home_server_required)
                     },
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -534,7 +535,7 @@ private fun JoinMatchSecondaryButton(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
                 tint = TextSecondary,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(24.dp)
             )
         }
     }
@@ -563,7 +564,7 @@ private fun AgentProgressionCard(
         shape = shape,
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, SurfaceBorder, shape)
+            .border(1.2.dp, SurfaceBorder, shape)
             .clip(shape)
             .clickable(onClick = onClick)
     ) {
@@ -587,13 +588,13 @@ private fun AgentProgressionCard(
                 ) {
                     Text(
                         text = "Niveau $level",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.SemiBold
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.Bold
                         ),
                         color = TextPrimary,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
                     )
                 }
 
@@ -603,8 +604,9 @@ private fun AgentProgressionCard(
                 ) {
                     Text(
                         text = "$xpInLevel / 100 XP",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontFamily = MonoFontFamily
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontFamily = MonoFontFamily,
+                            fontWeight = FontWeight.SemiBold
                         ),
                         color = TextSecondary,
                         maxLines = 1,
@@ -614,7 +616,7 @@ private fun AgentProgressionCard(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = stringResource(R.string.home_view_leaderboard_desc),
                         tint = TextSecondary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -623,7 +625,7 @@ private fun AgentProgressionCard(
                 progress = { animatedProgress },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(4.dp)
+                    .height(5.dp)
                     .clip(CircleShape),
                 color = RunnerEmerald.copy(alpha = 0.85f),
                 trackColor = ElevatedSlate
@@ -639,7 +641,7 @@ private fun AgentProgressionCard(
                     modifier = Modifier.weight(1f)
                 )
                 VerticalDivider(
-                    modifier = Modifier.height(26.dp),
+                    modifier = Modifier.height(28.dp),
                     color = SurfaceBorder
                 )
                 StatColumn(
@@ -648,7 +650,7 @@ private fun AgentProgressionCard(
                     modifier = Modifier.weight(1f)
                 )
                 VerticalDivider(
-                    modifier = Modifier.height(26.dp),
+                    modifier = Modifier.height(28.dp),
                     color = SurfaceBorder
                 )
                 StatColumn(
@@ -660,7 +662,7 @@ private fun AgentProgressionCard(
 
             Text(
                 text = "Encore $xpRemaining XP avant le niveau ${level + 1}",
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
@@ -685,7 +687,7 @@ private fun StatColumn(
     ) {
         Text(
             text = value,
-            style = MaterialTheme.typography.titleLarge.copy(
+            style = MaterialTheme.typography.headlineSmall.copy(
                 fontFamily = MonoFontFamily,
                 fontWeight = FontWeight.Bold
             ),
@@ -695,7 +697,7 @@ private fun StatColumn(
         )
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelMedium,
             color = TextSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

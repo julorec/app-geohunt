@@ -68,6 +68,7 @@ import com.example.domain.MatchPhase
 import com.example.domain.PlayerRole
 import com.example.hardware.GpsReading
 import com.example.hardware.OsmTileManager
+import com.example.ui.components.OutOfZoneBigBrotherOverlay
 import com.example.ui.components.ProximityRadarBanner
 import com.example.ui.components.TacticalMatchMap
 import com.example.ui.components.TopTacticalHud
@@ -154,6 +155,15 @@ fun ActiveMatchScreen(
                     .navigationBarsPadding()
                     .padding(horizontal = 14.dp, vertical = 12.dp)
             )
+
+            val showBigBrotherOutOfZone = human?.role == PlayerRole.RUNNER &&
+                !human.captured &&
+                human.outOfZone &&
+                state.phase != MatchPhase.FINISHED
+            OutOfZoneBigBrotherOverlay(
+                visible = showBigBrotherOutOfZone,
+                modifier = Modifier.fillMaxSize()
+            )
         }
 
         if (showCaptureCodeScreen && state.phase == MatchPhase.HUNTING) {
@@ -220,20 +230,26 @@ private fun CaptureCodeFullScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 560.dp)
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+                .widthIn(max = 580.dp)
+                .padding(horizontal = 10.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
                 onClick = { if (!isValidating) onCancel() },
-                enabled = !isValidating
+                enabled = !isValidating,
+                modifier = Modifier.size(52.dp)
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour", tint = TextPrimary)
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Retour",
+                    tint = TextPrimary,
+                    modifier = Modifier.size(28.dp)
+                )
             }
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(6.dp))
             Text(
                 text = "Attraper un fuyard",
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 color = TextPrimary
             )
@@ -243,44 +259,49 @@ private fun CaptureCodeFullScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .widthIn(max = 560.dp)
+                .widthIn(max = 580.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             Surface(
                 color = RadarSlate,
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(24.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, HunterCrimson.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
+                    .border(1.5.dp, HunterCrimson.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    modifier = Modifier.padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
-                                .background(HunterCrimsonContainer, RoundedCornerShape(12.dp)),
+                                .size(50.dp)
+                                .background(HunterCrimsonContainer, RoundedCornerShape(14.dp)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.Key, contentDescription = null, tint = HunterCrimson)
+                            Icon(
+                                Icons.Default.Key,
+                                contentDescription = null,
+                                tint = HunterCrimson,
+                                modifier = Modifier.size(26.dp)
+                            )
                         }
                         Text(
                             text = "Validation par code secret",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary
                         )
                     }
                     Text(
                         text = "Entrez le code secret à 4 chiffres affiché sur le téléphone du fuyard.",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyLarge,
                         color = TextSecondary
                     )
 
@@ -290,25 +311,37 @@ private fun CaptureCodeFullScreen(
                             codeInput = raw.filter { it.isDigit() }.take(4)
                             errorMessage = null
                         },
-                        label = { Text("Code secret (4 chiffres)") },
+                        label = {
+                            Text(
+                                "Code secret (4 chiffres)",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                        },
+                        textStyle = MaterialTheme.typography.headlineMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 8.sp,
+                            textAlign = TextAlign.Center,
+                            color = TextPrimary
+                        ),
                         singleLine = true,
                         enabled = !isValidating,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth().testTag("capture_code_input")
                     )
 
                     if (errorMessage != null) {
                         Surface(
                             color = HunterCrimsonContainer,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
                                 text = errorMessage ?: "",
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
                                 color = HunterCrimson,
-                                modifier = Modifier.padding(12.dp)
+                                modifier = Modifier.padding(14.dp)
                             )
                         }
                     }
@@ -320,23 +353,30 @@ private fun CaptureCodeFullScreen(
             color = ObsidianBg,
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 560.dp)
+                .widthIn(max = 580.dp)
                 .border(1.dp, SurfaceBorder)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OutlinedButton(
                     onClick = onCancel,
                     enabled = !isValidating,
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 50.dp)
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 58.dp)
                 ) {
-                    Text("Annuler", color = TextSecondary, maxLines = 1, softWrap = false)
+                    Text(
+                        "Annuler",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
                 Button(
                     onClick = {
@@ -349,16 +389,17 @@ private fun CaptureCodeFullScreen(
                         }
                     },
                     enabled = codeInput.length == 4 && !isValidating,
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = HunterCrimson, contentColor = TextPrimary),
                     modifier = Modifier
                         .weight(1.3f)
-                        .defaultMinSize(minHeight = 50.dp)
+                        .defaultMinSize(minHeight = 58.dp)
                         .testTag("confirm_capture_code_button")
                 ) {
                     Text(
                         text = if (isValidating) "Validation..." else "Valider",
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         softWrap = false
@@ -388,17 +429,22 @@ private fun RunnerSecretCodeFullScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 560.dp)
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+                .widthIn(max = 580.dp)
+                .padding(horizontal = 10.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onClose) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Fermer", tint = TextPrimary)
+            IconButton(onClick = onClose, modifier = Modifier.size(52.dp)) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Fermer",
+                    tint = TextPrimary,
+                    modifier = Modifier.size(28.dp)
+                )
             }
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(6.dp))
             Text(
                 text = "Mon code secret",
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 color = TextPrimary
             )
@@ -408,41 +454,41 @@ private fun RunnerSecretCodeFullScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .widthIn(max = 560.dp)
+                .widthIn(max = 580.dp)
                 .padding(horizontal = 24.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
                 color = RadarSlate,
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(26.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.5.dp, RunnerEmerald.copy(alpha = 0.65f), RoundedCornerShape(24.dp))
+                    .border(2.dp, RunnerEmerald.copy(alpha = 0.7f), RoundedCornerShape(26.dp))
             ) {
                 Column(
-                    modifier = Modifier.padding(24.dp),
+                    modifier = Modifier.padding(28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                    verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
-                    Icon(Icons.Default.Key, contentDescription = null, tint = RunnerEmerald, modifier = Modifier.size(36.dp))
+                    Icon(Icons.Default.Key, contentDescription = null, tint = RunnerEmerald, modifier = Modifier.size(44.dp))
                     Surface(
                         color = ElevatedSlate,
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(20.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = spacedCode,
-                            fontSize = 44.sp,
+                            fontSize = 54.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = RunnerEmerald,
                             textAlign = TextAlign.Center,
-                            letterSpacing = 4.sp,
-                            modifier = Modifier.padding(vertical = 22.dp).testTag("runner_secret_code_value")
+                            letterSpacing = 5.sp,
+                            modifier = Modifier.padding(vertical = 26.dp).testTag("runner_secret_code_value")
                         )
                     }
                     Text(
                         text = "Montrez ou dictez ce code au chasseur uniquement s'il vous attrape.",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyLarge,
                         color = TextSecondary,
                         textAlign = TextAlign.Center
                     )
@@ -454,17 +500,23 @@ private fun RunnerSecretCodeFullScreen(
             color = ObsidianBg,
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 560.dp)
-                .padding(horizontal = 20.dp, vertical = 14.dp)
+                .widthIn(max = 580.dp)
+                .padding(horizontal = 20.dp, vertical = 16.dp)
         ) {
             Button(
                 onClick = onClose,
-                shape = RoundedCornerShape(16.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                shape = RoundedCornerShape(18.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = RunnerEmerald, contentColor = ObsidianBg),
-                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp)
+                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 58.dp)
             ) {
-                Text("Retour à la carte", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                Text(
+                    "Retour à la carte",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }
@@ -490,17 +542,22 @@ private fun QuitMatchConfirmFullScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 560.dp)
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+                .widthIn(max = 580.dp)
+                .padding(horizontal = 10.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onContinue) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Continuer", tint = TextPrimary)
+            IconButton(onClick = onContinue, modifier = Modifier.size(52.dp)) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Continuer",
+                    tint = TextPrimary,
+                    modifier = Modifier.size(28.dp)
+                )
             }
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(6.dp))
             Text(
                 text = "Quitter la partie",
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 color = TextPrimary
             )
@@ -510,33 +567,33 @@ private fun QuitMatchConfirmFullScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .widthIn(max = 560.dp)
+                .widthIn(max = 580.dp)
                 .padding(horizontal = 24.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
                 color = RadarSlate,
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(26.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, HunterCrimson.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
+                    .border(1.5.dp, HunterCrimson.copy(alpha = 0.55f), RoundedCornerShape(26.dp))
             ) {
                 Column(
-                    modifier = Modifier.padding(24.dp),
+                    modifier = Modifier.padding(28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, tint = HunterCrimson, modifier = Modifier.size(40.dp))
+                    Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, tint = HunterCrimson, modifier = Modifier.size(46.dp))
                     Text(
                         text = if (isHost) "Interrompre la partie pour tout le monde ?" else "Quitter la traque en cours ?",
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
                         textAlign = TextAlign.Center
                     )
                     Text(
                         text = "Votre score accumulé ($scoreEarned pts) sera enregistré.",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyLarge,
                         color = TextSecondary,
                         textAlign = TextAlign.Center
                     )
@@ -547,26 +604,39 @@ private fun QuitMatchConfirmFullScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 560.dp)
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .widthIn(max = 580.dp)
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             OutlinedButton(
                 onClick = onContinue,
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 52.dp)
+                shape = RoundedCornerShape(16.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 58.dp)
             ) {
-                Text("Continuer", color = TextPrimary, maxLines = 1, softWrap = false)
+                Text(
+                    "Continuer",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
             Button(
                 onClick = onConfirmQuit,
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                shape = RoundedCornerShape(16.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = HunterCrimson, contentColor = TextPrimary),
-                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 52.dp).testTag("confirm_quit_match_button")
+                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 58.dp).testTag("confirm_quit_match_button")
             ) {
-                Text("Terminer", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                Text(
+                    "Terminer",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }
@@ -593,15 +663,15 @@ private fun HunterHeadStartOverlay(
         ) {
             Surface(
                 color = HunterCrimsonContainer,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.border(1.dp, HunterCrimson.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.border(1.5.dp, HunterCrimson.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
             ) {
                 Text(
                     text = "Chasseur · Avance fuyards",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.titleSmall,
                     color = HunterCrimson,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
                 )
             }
 
@@ -611,23 +681,27 @@ private fun HunterHeadStartOverlay(
                     containerColor = RadarSlate,
                     contentColor = HunterCrimson
                 ),
-                modifier = Modifier.size(48.dp).testTag("quit_match_button")
+                modifier = Modifier.size(54.dp).testTag("quit_match_button")
             ) {
-                Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Quitter la partie")
+                Icon(
+                    Icons.AutoMirrored.Filled.ExitToApp,
+                    contentDescription = "Quitter la partie",
+                    modifier = Modifier.size(26.dp)
+                )
             }
         }
 
         Column(
             modifier = Modifier.align(Alignment.Center),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             Surface(
                 color = RadarSlate,
                 shape = CircleShape,
                 modifier = Modifier
-                    .size(210.dp)
-                    .border(3.dp, HunterCrimson.copy(alpha = 0.8f), CircleShape)
+                    .size(236.dp)
+                    .border(3.5.dp, HunterCrimson.copy(alpha = 0.85f), CircleShape)
             ) {
                 Column(
                     modifier = Modifier.fillMaxSize(),
@@ -640,14 +714,15 @@ private fun HunterHeadStartOverlay(
                         } else {
                             "${remainingSeconds}s"
                         },
-                        fontSize = 60.sp,
+                        fontSize = 68.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = TextPrimary,
                         modifier = Modifier.testTag("hunter_headstart_big_timer")
                     )
                     Text(
                         text = "AVANT LA TRAQUE",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
                         color = HunterCrimson
                     )
                 }
@@ -657,10 +732,11 @@ private fun HunterHeadStartOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(22.dp))
                 Text(
                     text = "Carte masquée pendant l'avance",
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
                     color = TextPrimary
                 )
             }
@@ -668,22 +744,22 @@ private fun HunterHeadStartOverlay(
 
         Surface(
             color = RadarSlate,
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(18.dp),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .border(1.dp, SurfaceBorder, RoundedCornerShape(16.dp))
+                .border(1.dp, SurfaceBorder, RoundedCornerShape(18.dp))
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
-                Icon(Icons.Default.LockClock, contentDescription = null, tint = TacticalAmber, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
+                Icon(Icons.Default.LockClock, contentDescription = null, tint = TacticalAmber, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(10.dp))
                 Text(
                     text = "La capture par code démarre à la fin de l'avance.",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                     textAlign = TextAlign.Center
                 )

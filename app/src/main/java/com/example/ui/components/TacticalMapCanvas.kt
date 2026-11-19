@@ -460,7 +460,7 @@ fun TacticalMatchMap(
             metersPerPixel = GeoUtils.metersPerPixel(cameraCenter.latitude, zoom, tileBasePx),
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 14.dp, bottom = 108.dp)
+                .padding(start = 14.dp, bottom = 122.dp)
                 .testTag("map_scale_bar")
         )
 
@@ -469,36 +469,36 @@ fun TacticalMatchMap(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 14.dp, bottom = 104.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(end = 14.dp, bottom = 118.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             FilledIconButton(
                 onClick = { zoom = (zoom + 0.9).coerceAtMost(MAX_MAP_ZOOM) },
                 colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = RadarSlate.copy(alpha = 0.94f),
+                    containerColor = RadarSlate.copy(alpha = 0.95f),
                     contentColor = TextPrimary
                 ),
                 modifier = Modifier
-                    .size(48.dp)
-                    .border(1.dp, SurfaceBorder, CircleShape)
+                    .size(54.dp)
+                    .border(1.2.dp, SurfaceBorder, CircleShape)
                     .testTag("map_zoom_in")
             ) {
-                Icon(Icons.Default.Add, contentDescription = "Zoom avant")
+                Icon(Icons.Default.Add, contentDescription = "Zoom avant", modifier = Modifier.size(26.dp))
             }
 
             FilledIconButton(
                 onClick = { zoom = (zoom - 0.9).coerceAtLeast(MIN_MAP_ZOOM) },
                 colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = RadarSlate.copy(alpha = 0.94f),
+                    containerColor = RadarSlate.copy(alpha = 0.95f),
                     contentColor = TextPrimary
                 ),
                 modifier = Modifier
-                    .size(48.dp)
-                    .border(1.dp, SurfaceBorder, CircleShape)
+                    .size(54.dp)
+                    .border(1.2.dp, SurfaceBorder, CircleShape)
                     .testTag("map_zoom_out")
             ) {
-                Icon(Icons.Default.Remove, contentDescription = "Zoom arrière")
+                Icon(Icons.Default.Remove, contentDescription = "Zoom arrière", modifier = Modifier.size(26.dp))
             }
 
             MapCompassOrientationButton(
@@ -530,19 +530,19 @@ fun TacticalMatchMap(
                     if (human != null) cameraCenter = human.position
                 },
                 colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = if (followPlayer) RunnerEmeraldContainer else RadarSlate.copy(alpha = 0.94f),
+                    containerColor = if (followPlayer) RunnerEmeraldContainer else RadarSlate.copy(alpha = 0.95f),
                     contentColor = if (followPlayer) RunnerEmerald else TextPrimary
                 ),
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(54.dp)
                     .border(
-                        width = 1.dp,
-                        color = if (followPlayer) RunnerEmerald.copy(alpha = 0.55f) else SurfaceBorder,
+                        width = 1.2.dp,
+                        color = if (followPlayer) RunnerEmerald.copy(alpha = 0.65f) else SurfaceBorder,
                         shape = CircleShape
                     )
                     .testTag("map_recenter")
             ) {
-                Icon(Icons.Default.MyLocation, contentDescription = "Recentrer sur ma position")
+                Icon(Icons.Default.MyLocation, contentDescription = "Recentrer sur ma position", modifier = Modifier.size(26.dp))
             }
         }
     }
@@ -569,23 +569,23 @@ private fun MapScaleBar(
     }
 
     Surface(
-        color = ObsidianBg.copy(alpha = 0.78f),
-        shape = RoundedCornerShape(8.dp),
-        modifier = modifier.border(1.dp, SurfaceBorder.copy(alpha = 0.75f), RoundedCornerShape(8.dp))
+        color = ObsidianBg.copy(alpha = 0.84f),
+        shape = RoundedCornerShape(10.dp),
+        modifier = modifier.border(1.dp, SurfaceBorder.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.Start,
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
                 color = TextPrimary
             )
-            Canvas(modifier = Modifier.width(barWidthDp).height(6.dp)) {
-                val strokePx = 1.6.dp.toPx()
+            Canvas(modifier = Modifier.width(barWidthDp).height(7.dp)) {
+                val strokePx = 2.dp.toPx()
                 val yBottom = size.height - strokePx / 2f
                 drawLine(
                     color = TextPrimary,
@@ -635,8 +635,8 @@ private fun MapCompassOrientationButton(
         shape = CircleShape,
         shadowElevation = 4.dp,
         modifier = modifier
-            .size(48.dp)
-            .border(1.dp, borderColor, CircleShape)
+            .size(54.dp)
+            .border(1.2.dp, borderColor, CircleShape)
             .clip(CircleShape)
             .clickable(onClick = onClick)
     ) {
@@ -644,7 +644,7 @@ private fun MapCompassOrientationButton(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.size(26.dp)) {
+            Canvas(modifier = Modifier.size(30.dp)) {
                 val c = Offset(size.width / 2f, size.height / 2f)
                 val ringR = size.minDimension * 0.46f
                 drawCircle(
@@ -693,8 +693,8 @@ private fun MapPlayerPin(
     isFixedPing: Boolean,
     density: androidx.compose.ui.unit.Density
 ) {
-    val badgeWidthDp = 112.dp
-    val avatarSizeDp = 38.dp
+    val badgeWidthDp = 126.dp
+    val avatarSizeDp = 42.dp
     val halfWidthPx = with(density) { (badgeWidthDp / 2f).toPx() }
     val halfAvatarPx = with(density) { (avatarSizeDp / 2f).toPx() }
 
@@ -718,18 +718,18 @@ private fun MapPlayerPin(
         )
         Spacer(Modifier.height(3.dp))
         Surface(
-            color = ObsidianBg.copy(alpha = 0.90f),
-            shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.border(1.dp, borderColor.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
+            color = ObsidianBg.copy(alpha = 0.92f),
+            shape = RoundedCornerShape(9.dp),
+            modifier = Modifier.border(1.2.dp, borderColor.copy(alpha = 0.85f), RoundedCornerShape(9.dp))
         ) {
             Text(
                 text = callsign,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
                 color = TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
             )
         }
     }
