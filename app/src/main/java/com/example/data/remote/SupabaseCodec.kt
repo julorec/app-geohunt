@@ -1,0 +1,450 @@
+package com.example.data.remote
+
+import com.example.data.local.LeaderboardEntryEntity
+import com.example.data.local.MatchHistoryEntity
+import com.example.domain.AgentState
+import com.example.domain.GeoPoint
+import com.example.domain.LobbyPlayer
+import com.example.domain.MatchConfig
+import com.example.domain.MatchOutcome
+import com.example.domain.PlayBoundaryMode
+import com.example.domain.PlayerRole
+import org.json.JSONArray
+import org.json.JSONObject
+
+object SupabaseCodec {
+
+    fun encodePlayerUpsert(
+        playerId: String,
+        callsign: String,
+        favoriteRole: String,
+        avatarData: String? = null
+    ): JSONObject {
+        return JSONObject().apply {
+            put("id", playerId)
+            put("callsign", callsign.trim().take(24).ifBlank { "Agent" })
+            put("favorite_role", favoriteRole.ifBlank { "Fuyard" })
+            put("avatar_data", avatarData ?: JSONObject.NULL)
+        }
+    }
+
+    fun encodeRegisterOrSyncPlayerRpc(
+        playerId: String,
+        callsign: String,
+        avatarData: String? = null,
+        isDefaultCallsign: Boolean = false
+    ): JSONObject {
+        return JSONObject().apply {
+            put("p_player_id", playerId)
+            put("p_callsign", callsign.trim().take(24).ifBlank { "Agent" })
+            put("p_avatar_data", avatarData ?: JSONObject.NULL)
+            put("p_is_default_callsign", isDefaultCallsign)
+        }
+    }
+
+    fun decodeRemotePlayerProfile(json: String): RemotePlayerProfile? {
+        val obj = runCatching { JSONObject(json) }.getOrNull() ?: return null
+        val id = obj.optString("id", "").ifBlank { return null }
+        val avatar = if (obj.isNull("avatar_data")) null else obj.optString("avatar_data", "").ifBlank { null }
+        return RemotePlayerProfile(
+            id = id,
+            callsign = obj.optString("callsign", "Agent"),
+            avatarData = avatar,
+            favoriteRole = obj.optString("favorite_role", "Fuyard"),
+            totalPoints = obj.optInt("total_points", 0),
+            wins = obj.optInt("wins", 0),
+            matchesPlayed = obj.optInt("matches_played", 0),
+            captures = obj.optInt("captures", 0),
+            evasions = obj.optInt("evasions", 0)
+        )
+    }
+
+    fun decodeLeaderboardList(json: String, currentUserId: String): List<LeaderboardEntryEntity> {
+        val arr = JSONArray(json)
+        val result = mutableListOf<LeaderboardEntryEntity>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("id", "").ifBlank { continue }
+            result += LeaderboardEntryEntity(
+                playerId = id,
+                callsign = obj.optString("callsign", "Agent"),
+                favoriteRole = obj.optString("favorite_role", "Fuyard"),
+                totalPoints = obj.optInt("total_points", 0),
+                wins = obj.optInt("wins", 0),
+                matchesPlayed = obj.optInt("matches_played", 0),
+                captures = obj.optInt("captures", 0),
+                evasions = obj.optInt("evasions", 0),
+                isCurrentUser = id == currentUserId,
+                updatedAt = System.currentTimeMillis()
+            )
+        }
+        return result
+    }
+
+    fun encodeRecordMatchRpc(
+        playerId: String,
+        callsign: String,
+        entry: MatchHistoryEntity
+    ): JSONObject {
+        return JSONObject().apply {
+            put("p_player_id", playerId)
+            put("p_callsign", callsign.trim().take(24).ifBlank { "Agent" })
+            put("p_player_won", entry.playerWon)
+            put("p_captures_count", entry.capturesCount)
+            put("p_evasions_count", entry.evasionsCount)
+            put("p_score_earned", entry.scoreEarned)
+        }
+    }
+
+    fun encodeMatchUpsert(hostPlayerId: String, config: MatchConfig, status: String = "LOBBY"): JSONObject {
+        val polyArray = JSONArray().apply {
+            config.boundaryPolygon.forEach { pt ->
+                put(JSONObject().apply {
+                    put("lat", pt.latitude)
+                    put("lon", pt.longitude)
+                })
+            }
+        }
+        return JSONObject().apply {
+            put("session_code", config.sessionCode)
+            put("host_player_id", hostPlayerId)
+            put("host_callsign", config.hostCallsign.ifBlank { config.playerCallsign })
+            put("arena_name", config.arenaName)
+            put("status", status)
+            put("center_lat", config.center.latitude)
+            put("center_lon", config.center.longitude)
+            put("boundary_mode", config.boundaryMode.name)
+            put("initial_radius_meters", config.initialRadiusMeters)
+            put("boundary_polygon", polyArray)
+            put("duration_seconds", config.durationSeconds)
+            put("head_start_seconds", config.headStartSeconds)
+            put("ping_interval_seconds", config.pingIntervalSeconds)
+            put("shrinking_zone_enabled", config.shrinkingZoneEnabled)
+            put("captured_becomes_hunter", config.capturedBecomesHunter)
+        }
+    }
+
+    fun encodeLobbyPlayersUpsert(
+        matchId: String,
+        hostPlayerId: String,
+        lobbyPlayers: List<LobbyPlayer>,
+        defaultCenter: GeoPoint
+    ): JSONArray {
+        val array = JSONArray()
+        lobbyPlayers.forEach { lp ->
+            val remoteId = if (lp.isHuman && lp.isHost) hostPlayerId else lp.id
+            array.put(JSONObject().apply {
+                put("match_id", matchId)
+                put("player_id", remoteId)
+                put("callsign", lp.callsign)
+                put("avatar_data", lp.avatarData ?: JSONObject.NULL)
+                put("role", lp.role.name)
+                put("is_human", true)
+                put("is_host", lp.isHost)
+                put("is_ready", lp.isHost || lp.isReady)
+                put("lat", defaultCenter.latitude)
+                put("lon", defaultCenter.longitude)
+            })
+        }
+        return array
+    }
+
+    fun encodeAgentsStartUpsert(matchId: String, hostPlayerId: String, agents: List<AgentState>): JSONArray {
+        val array = JSONArray()
+        agents.forEach { agent ->
+            val remoteId = if (agent.isHuman) hostPlayerId else agent.id
+            array.put(JSONObject().apply {
+                put("match_id", matchId)
+                put("player_id", remoteId)
+                put("callsign", agent.callsign)
+                put("avatar_data", agent.avatarData ?: JSONObject.NULL)
+                put("role", agent.role.name)
+                put("is_human", true)
+                put("is_host", agent.isHuman)
+                put("secret_code", agent.secretCode)
+                put("captured", agent.captured)
+                put("out_of_zone", agent.outOfZone)
+                put("lat", agent.position.latitude)
+                put("lon", agent.position.longitude)
+                put("bearing_deg", agent.bearingDeg)
+            })
+        }
+        return array
+    }
+
+    fun decodeRemoteMatchPlayers(json: String): List<RemoteMatchPlayer> {
+        val arr = JSONArray(json)
+        val result = mutableListOf<RemoteMatchPlayer>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val pid = obj.optString("player_id", "").ifBlank { continue }
+            val roleName = obj.optString("role", PlayerRole.RUNNER.name)
+            val role = PlayerRole.entries.firstOrNull { it.name == roleName } ?: PlayerRole.RUNNER
+            val pingLat = if (obj.isNull("last_ping_lat")) null else obj.optDouble("last_ping_lat")
+            val pingLon = if (obj.isNull("last_ping_lon")) null else obj.optDouble("last_ping_lon")
+            val pingSec = if (obj.isNull("last_ping_at_sec")) null else obj.optInt("last_ping_at_sec")
+            val avatar = if (obj.isNull("avatar_data")) null else obj.optString("avatar_data", "").ifBlank { null }
+            result += RemoteMatchPlayer(
+                playerId = pid,
+                callsign = obj.optString("callsign", "Agent"),
+                avatarData = avatar,
+                role = role,
+                isHuman = obj.optBoolean("is_human", true),
+                isHost = obj.optBoolean("is_host", false),
+                isReady = obj.optBoolean("is_ready", false),
+                secretCode = obj.optString("secret_code", ""),
+                captured = obj.optBoolean("captured", false),
+                outOfZone = obj.optBoolean("out_of_zone", false),
+                lat = obj.optDouble("lat", 0.0),
+                lon = obj.optDouble("lon", 0.0),
+                bearingDeg = obj.optDouble("bearing_deg", 0.0),
+                accuracyMeters = obj.optDouble("accuracy_meters", 0.0).toFloat(),
+                lastPingLat = pingLat,
+                lastPingLon = pingLon,
+                lastPingAtSec = pingSec
+            )
+        }
+        return result
+    }
+
+    fun decodeMatchConfigFromRow(
+        row: JSONObject,
+        players: List<RemoteMatchPlayer>,
+        localPlayerId: String,
+        localCallsign: String
+    ): MatchConfig {
+        val mode = PlayBoundaryMode.entries.firstOrNull {
+            it.name == row.optString("boundary_mode", PlayBoundaryMode.NONE.name)
+        } ?: PlayBoundaryMode.NONE
+        val polyArray = row.optJSONArray("boundary_polygon") ?: JSONArray()
+        val poly = mutableListOf<GeoPoint>()
+        for (i in 0 until polyArray.length()) {
+            val pt = polyArray.optJSONObject(i) ?: continue
+            poly += GeoPoint(pt.optDouble("lat", 0.0), pt.optDouble("lon", 0.0))
+        }
+
+        val hostPlayerId = row.optString("host_player_id", "")
+        val isLocalHost = hostPlayerId == localPlayerId
+        val roster = players.map { rp ->
+            val isMe = rp.playerId == localPlayerId
+            val isRowHost = rp.isHost || rp.playerId == hostPlayerId
+            LobbyPlayer(
+                id = if (isMe) "human" else rp.playerId,
+                callsign = if (isMe) localCallsign else rp.callsign,
+                role = rp.role,
+                isHuman = true,
+                isHost = isRowHost,
+                isReady = rp.isReady || isRowHost,
+                avatarData = rp.avatarData
+            )
+        }
+        val myRole = players.firstOrNull { it.playerId == localPlayerId }?.role ?: PlayerRole.RUNNER
+        val guestRole = players.firstOrNull { !it.isHost && it.playerId != hostPlayerId }?.role ?: PlayerRole.RUNNER
+        return MatchConfig(
+            sessionCode = row.optString("session_code", "433454"),
+            arenaName = row.optString("arena_name", "Salon en ligne"),
+            center = GeoPoint(row.optDouble("center_lat", 48.8566), row.optDouble("center_lon", 2.3522)),
+            isHost = isLocalHost,
+            hostCallsign = row.optString("host_callsign", "Hôte"),
+            guestAssignedRole = guestRole,
+            playerRole = myRole,
+            playerCallsign = localCallsign,
+            lobbyPlayers = roster,
+            durationSeconds = row.optInt("duration_seconds", 600),
+            headStartSeconds = row.optInt("head_start_seconds", 20),
+            pingIntervalSeconds = row.optInt("ping_interval_seconds", 30),
+            boundaryMode = mode,
+            initialRadiusMeters = row.optDouble("initial_radius_meters", 500.0),
+            boundaryPolygon = poly,
+            shrinkingZoneEnabled = row.optBoolean("shrinking_zone_enabled", false),
+            capturedBecomesHunter = row.optBoolean("captured_becomes_hunter", false),
+            hunterCount = roster.count { it.role == PlayerRole.HUNTER },
+            runnerCount = roster.count { it.role == PlayerRole.RUNNER }
+        )
+    }
+
+    fun decodeCaptureResult(json: String): RemoteCaptureResult {
+        val obj = JSONObject(json)
+        return RemoteCaptureResult(
+            ok = obj.optBoolean("ok", false),
+            error = if (obj.isNull("error")) null else obj.optString("error"),
+            targetPlayerId = if (obj.isNull("target_player_id")) null else obj.optString("target_player_id"),
+            targetCallsign = if (obj.isNull("target_callsign")) null else obj.optString("target_callsign"),
+            convertedToHunter = obj.optBoolean("converted_to_hunter", false),
+            matchFinished = obj.optBoolean("match_finished", false)
+        )
+    }
+
+    fun decodeLeaveLobbyResult(json: String): RemoteLeaveLobbyResult {
+        val obj = JSONObject(json)
+        return RemoteLeaveLobbyResult(
+            left = obj.optBoolean("left", true),
+            transferred = obj.optBoolean("transferred", false),
+            newHostId = if (obj.isNull("new_host_id")) null else obj.optString("new_host_id").ifBlank { null },
+            newHostCallsign = if (obj.isNull("new_host_callsign")) null else obj.optString("new_host_callsign").ifBlank { null },
+            aborted = obj.optBoolean("aborted", false),
+            closed = obj.optBoolean("closed", false)
+        )
+    }
+
+    fun decodeMatchStateSnapshot(
+        json: String,
+        viewerPlayerId: String,
+        viewerCallsign: String
+    ): RemoteMatchSnapshot? {
+        val obj = JSONObject(json)
+        if (!obj.optBoolean("found", false)) return null
+        val matchRow = obj.optJSONObject("match_row") ?: return null
+        val matchId = obj.optString("match_id", matchRow.optString("id", ""))
+        if (matchId.isBlank()) return null
+
+        val status = obj.optString("status", matchRow.optString("status", "LOBBY"))
+        val outcome = if (obj.isNull("outcome")) null else obj.optString("outcome", "").ifBlank { null }
+        val serverElapsedSec = obj.optInt("server_elapsed_sec", 0).coerceAtLeast(0)
+        val lastCapturedPlayerId = if (matchRow.isNull("last_captured_player_id")) {
+            null
+        } else {
+            matchRow.optString("last_captured_player_id", "").ifBlank { null }
+        }
+        val playersArr = obj.optJSONArray("players") ?: JSONArray()
+        val rawPlayers = decodeRemoteMatchPlayers(playersArr.toString())
+        val isLobby = status == "LOBBY"
+        val safePlayers = filterVisiblePlayersForViewer(
+            viewerPlayerId = viewerPlayerId,
+            players = rawPlayers,
+            isLobby = isLobby
+        ).ifEmpty { rawPlayers }
+        val config = decodeMatchConfigFromRow(
+            row = matchRow,
+            players = safePlayers,
+            localPlayerId = viewerPlayerId,
+            localCallsign = viewerCallsign
+        )
+        return RemoteMatchSnapshot(
+            matchId = matchId,
+            sessionCode = config.sessionCode,
+            status = status,
+            outcome = outcome,
+            serverElapsedSec = serverElapsedSec,
+            lastCapturedPlayerId = lastCapturedPlayerId,
+            config = config,
+            players = safePlayers
+        )
+    }
+
+    /**
+     * Defense-in-depth visibility filter matching MapVisibilityPolicy & SQL RPC get_visible_match_players:
+     * - In LOBBY, all participants see the full Salon roster (without coordinates or secret codes).
+     * - During an active match:
+     *   - Runners NEVER receive hunter coordinates or other runners' secret codes.
+     *   - Hunters NEVER receive runner secret codes, and only see live runner coordinates when out_of_zone = true.
+     */
+    fun filterVisiblePlayersForViewer(
+        viewerPlayerId: String,
+        players: List<RemoteMatchPlayer>,
+        isLobby: Boolean = false
+    ): List<RemoteMatchPlayer> {
+        if (isLobby) {
+            return players.map { target ->
+                if (target.playerId == viewerPlayerId) {
+                    target
+                } else {
+                    target.copy(
+                        secretCode = "",
+                        lat = 0.0,
+                        lon = 0.0,
+                        lastPingLat = null,
+                        lastPingLon = null,
+                        lastPingAtSec = null
+                    )
+                }
+            }
+        }
+        val viewer = players.firstOrNull { it.playerId == viewerPlayerId } ?: return emptyList()
+        return players.mapNotNull { target ->
+            val sanitizedTarget = if (target.role == PlayerRole.HUNTER || target.captured) {
+                target.copy(outOfZone = false)
+            } else {
+                target
+            }
+            if (sanitizedTarget.playerId == viewerPlayerId) return@mapNotNull sanitizedTarget
+            when (viewer.role) {
+                PlayerRole.RUNNER -> {
+                    if (sanitizedTarget.role == PlayerRole.RUNNER) {
+                        sanitizedTarget.copy(secretCode = "")
+                    } else {
+                        null
+                    }
+                }
+                PlayerRole.HUNTER -> {
+                    if (sanitizedTarget.role == PlayerRole.HUNTER) {
+                        sanitizedTarget.copy(secretCode = "", outOfZone = false)
+                    } else {
+                        sanitizedTarget.copy(
+                            secretCode = "",
+                            lat = if (sanitizedTarget.outOfZone) sanitizedTarget.lat else 0.0,
+                            lon = if (sanitizedTarget.outOfZone) sanitizedTarget.lon else 0.0
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun buildStoragePublicUrl(baseUrl: String, bucket: String, storagePath: String): String {
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        val cleanBucket = bucket.trim().trim('/')
+        val cleanPath = storagePath.trim().trimStart('/')
+        if (cleanBase.isBlank() || cleanBucket.isBlank() || cleanPath.isBlank()) return ""
+        val encodedPath = cleanPath.split("/").joinToString("/") { segment ->
+            java.net.URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
+        }
+        return "$cleanBase/storage/v1/object/public/$cleanBucket/$encodedPath"
+    }
+
+    fun decodeAppReleaseInfo(json: String, supabaseBaseUrl: String): AppReleaseInfo? {
+        val trimmed = json.trim()
+        if (trimmed.isBlank()) return null
+        val obj = runCatching {
+            if (trimmed.startsWith("[")) {
+                JSONArray(trimmed).optJSONObject(0)
+            } else {
+                JSONObject(trimmed)
+            }
+        }.getOrNull() ?: return null
+
+        val latestCode = obj.optInt("latest_version_code", 0)
+        val minCode = obj.optInt("min_supported_version_code", 0)
+        if (latestCode <= 0 && minCode <= 0) return null
+
+        val versionName = obj.optString("latest_version_name", "").ifBlank { "1.0" }
+        val notes = obj.optString("release_notes", "").trim()
+        val explicitUrl = if (obj.isNull("download_url")) "" else obj.optString("download_url", "").trim()
+        val bucket = obj.optString("storage_bucket", "app-releases").ifBlank { "app-releases" }
+        val storagePath = if (obj.isNull("storage_path")) "" else obj.optString("storage_path", "").trim()
+
+        val resolvedUrl = when {
+            explicitUrl.startsWith("https://", ignoreCase = true) ||
+                explicitUrl.startsWith("http://", ignoreCase = true) -> explicitUrl
+            storagePath.isNotBlank() -> buildStoragePublicUrl(supabaseBaseUrl, bucket, storagePath)
+            else -> ""
+        }
+
+        return AppReleaseInfo(
+            latestVersionCode = maxOf(latestCode, minCode),
+            minSupportedVersionCode = minCode.coerceAtLeast(1),
+            latestVersionName = versionName,
+            releaseNotes = notes,
+            downloadUrl = resolvedUrl
+        )
+    }
+
+    fun evaluateAppUpdateStatus(currentVersionCode: Int, release: AppReleaseInfo?): AppUpdateStatus {
+        if (release == null) return AppUpdateStatus.UpToDate
+        return when {
+            currentVersionCode < release.minSupportedVersionCode -> AppUpdateStatus.RequiredBlocked(release)
+            currentVersionCode < release.latestVersionCode -> AppUpdateStatus.OptionalAvailable(release)
+            else -> AppUpdateStatus.UpToDate
+        }
+    }
+}

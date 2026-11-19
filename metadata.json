@@ -1,0 +1,6 @@
+{
+  "name": "Manhunt GPS",
+  "description": "Jeu multijoueur de poursuite GPS en temps réel : chasseurs contre fuyards avec zone rétrécissante, pings radar et captures.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

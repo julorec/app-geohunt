@@ -1,0 +1,572 @@
+package com.example
+
+import android.Manifest
+import android.content.Intent
+import android.graphics.Color as AndroidColor
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LocationOff
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.data.remote.AppUpdateStatus
+import com.example.ui.components.JoinViaQrFullScreen
+import com.example.ui.screens.ActiveMatchScreen
+import com.example.ui.screens.LeaderboardAndHistoryScreen
+import com.example.ui.screens.LobbyScreen
+import com.example.ui.screens.MandatoryUpdateFullScreen
+import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.SalonScreen
+import com.example.ui.theme.ManhuntTheme
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.RadarSlate
+import com.example.ui.theme.RunnerEmerald
+import com.example.ui.theme.RunnerEmeraldContainer
+import com.example.ui.theme.SurfaceBorder
+import com.example.ui.theme.TacticalAmber
+import com.example.ui.theme.TacticalAmberContainer
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import com.example.ui.viewmodel.ManhuntViewModel
+
+private const val ROUTE_LOBBY = "lobby"
+private const val ROUTE_JOIN = "join"
+private const val ROUTE_SALON = "salon"
+private const val ROUTE_PROFILE = "profile"
+private const val ROUTE_RANKING = "ranking"
+
+private data class NavTab(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+)
+
+private val TopTabs = listOf(
+    NavTab(ROUTE_LOBBY, "Parties", Icons.Filled.SportsEsports, Icons.Outlined.SportsEsports),
+    NavTab(ROUTE_PROFILE, "Profil", Icons.Filled.Person, Icons.Outlined.Person)
+)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        )
+        setContent {
+            ManhuntTheme {
+                ManhuntApp()
+            }
+        }
+    }
+}
+
+@Composable
+fun ManhuntApp(
+    viewModel: ManhuntViewModel = viewModel()
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    val savedPlayZones by viewModel.savedPlayZones.collectAsStateWithLifecycle()
+    val history by viewModel.matchHistory.collectAsStateWithLifecycle()
+    val leaderboard by viewModel.leaderboard.collectAsStateWithLifecycle()
+    val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val hasPermission by viewModel.hasLocationPermission.collectAsStateWithLifecycle()
+    val isSystemGpsEnabled by viewModel.isSystemGpsEnabled.collectAsStateWithLifecycle()
+    val liveGps by viewModel.liveGps.collectAsStateWithLifecycle()
+    val compassHeading by viewModel.compassHeadingDeg.collectAsStateWithLifecycle()
+    val lobbyConfig by viewModel.lobbyConfig.collectAsStateWithLifecycle()
+    val liveMatch by viewModel.liveMatch.collectAsStateWithLifecycle()
+    val serverSyncState by viewModel.serverSyncState.collectAsStateWithLifecycle()
+    val lobbySyncMessage by viewModel.lobbySyncMessage.collectAsStateWithLifecycle()
+    val appUpdateStatus by viewModel.appUpdateStatus.collectAsStateWithLifecycle()
+    val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
+    val updateBannerDismissed by viewModel.updateBannerDismissed.collectAsStateWithLifecycle()
+
+    val openDownloadUrl: (String) -> Unit = { url ->
+        if (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) {
+            runCatching {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            }
+        }
+    }
+
+    val startupPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        viewModel.onLocationPermissionResult(granted)
+    }
+
+    // Demande automatiquement la permission GPS au démarrage de l'application
+    LaunchedEffect(Unit) {
+        viewModel.refreshGpsStatus()
+        if (!hasPermission) {
+            startupPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        }
+    }
+
+    // Rafraîchit l'état GPS dès que l'utilisateur revient des réglages système
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshGpsStatus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Le GPS est obligatoire pour accéder et jouer
+    if (!hasPermission || !isSystemGpsEnabled) {
+        GpsRequiredGateScreen(
+            hasPermission = hasPermission,
+            isSystemGpsEnabled = isSystemGpsEnabled,
+            onRequestPermission = {
+                startupPermissionLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+            },
+            onOpenLocationSettings = {
+                context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+            },
+            onOpenAppSettings = {
+                context.startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", context.packageName, null)
+                    )
+                )
+            }
+        )
+        return
+    }
+
+    // Bloque l'application en plein écran si la version locale est inférieure au minimum requis sur Supabase
+    val blockedUpdate = appUpdateStatus as? AppUpdateStatus.RequiredBlocked
+    if (blockedUpdate != null) {
+        MandatoryUpdateFullScreen(
+            info = blockedUpdate.info,
+            currentVersionName = BuildConfig.VERSION_NAME,
+            currentVersionCode = BuildConfig.VERSION_CODE,
+            isChecking = isCheckingUpdate,
+            onDownloadClick = openDownloadUrl,
+            onRecheckClick = viewModel::checkForAppUpdate
+        )
+        return
+    }
+
+    val activeMatch = liveMatch
+    val navController = rememberNavController()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentDestination = navBackStackEntry?.destination
+    val currentRoute = currentDestination?.route
+    val userEntry = leaderboard.firstOrNull { it.isCurrentUser }
+    val userRank = leaderboard.indexOfFirst { it.isCurrentUser }.let { if (it >= 0) it + 1 else null }
+
+    val navigateToTab: (String) -> Unit = { route ->
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(ObsidianBg)) {
+        val useRail = maxWidth >= 600.dp
+        val showNavChrome = currentRoute != ROUTE_RANKING && currentRoute != ROUTE_SALON && currentRoute != ROUTE_JOIN
+
+        Scaffold(
+            containerColor = ObsidianBg,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            bottomBar = {
+                if (!useRail && showNavChrome) {
+                    NavigationBar(containerColor = RadarSlate) {
+                        TopTabs.forEach { tab ->
+                            val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { navigateToTab(tab.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label
+                                    )
+                                },
+                                label = { Text(tab.label) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = RunnerEmerald,
+                                    selectedTextColor = RunnerEmerald,
+                                    indicatorColor = RunnerEmeraldContainer,
+                                    unselectedIconColor = TextMuted,
+                                    unselectedTextColor = TextMuted
+                                ),
+                                modifier = Modifier.testTag("nav_${tab.route}")
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useRail && showNavChrome) {
+                    NavigationRail(
+                        containerColor = RadarSlate,
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        TopTabs.forEach { tab ->
+                            val selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateToTab(tab.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label
+                                    )
+                                },
+                                label = { Text(tab.label) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = RunnerEmerald,
+                                    selectedTextColor = RunnerEmerald,
+                                    indicatorColor = RunnerEmeraldContainer,
+                                    unselectedIconColor = TextMuted,
+                                    unselectedTextColor = TextMuted
+                                ),
+                                modifier = Modifier.testTag("nav_${tab.route}")
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = ROUTE_LOBBY,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        composable(ROUTE_LOBBY) {
+                            LobbyScreen(
+                                preferences = preferences,
+                                userLeaderboardEntry = userEntry,
+                                userRank = userRank,
+                                serverSyncState = serverSyncState,
+                                hasLocationPermission = hasPermission,
+                                liveGps = liveGps,
+                                onPermissionResult = viewModel::onLocationPermissionResult,
+                                onCenterOnGps = viewModel::centerLobbyOnCurrentGps,
+                                onRefreshServerSync = viewModel::refreshServerSync,
+                                onOpenHostSalon = {
+                                    viewModel.openNewHostSalon()
+                                    navController.navigate(ROUTE_SALON)
+                                },
+                                onOpenJoinScreen = { navController.navigate(ROUTE_JOIN) },
+                                onOpenLeaderboard = { navController.navigate(ROUTE_RANKING) },
+                                optionalUpdate = (appUpdateStatus as? AppUpdateStatus.OptionalAvailable)
+                                    ?.info
+                                    ?.takeUnless { updateBannerDismissed },
+                                onDownloadUpdate = openDownloadUrl,
+                                onDismissUpdateBanner = viewModel::dismissOptionalUpdateBanner
+                            )
+                        }
+                        composable(ROUTE_JOIN) {
+                            JoinViaQrFullScreen(
+                                onQrOrCodeSubmitted = viewModel::joinMatchFromQrOrCode,
+                                onJoinedSalon = {
+                                    navController.navigate(ROUTE_SALON) {
+                                        popUpTo(ROUTE_JOIN) { inclusive = true }
+                                    }
+                                },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                        composable(ROUTE_SALON) {
+                            SalonScreen(
+                                config = lobbyConfig,
+                                savedPlayZones = savedPlayZones,
+                                liveGps = liveGps,
+                                tileManager = viewModel.tileManager,
+                                osmTilesEnabled = preferences.osmTilesEnabled,
+                                syncStatusMessage = lobbySyncMessage,
+                                isServerConnected = serverSyncState == com.example.data.remote.ServerSyncState.CONNECTED,
+                                onBack = {
+                                    viewModel.leaveSalon()
+                                    navController.popBackStack()
+                                },
+                                onTogglePlayerRole = viewModel::toggleLobbyPlayerRole,
+                                onToggleReady = viewModel::toggleMyReadyState,
+                                onShuffleRoles = viewModel::shuffleLobbyRoles,
+                                onRemovePlayer = viewModel::removeLobbyPlayer,
+                                onPingIntervalChange = viewModel::updateLobbyPingInterval,
+                                onDurationChange = viewModel::updateLobbyDuration,
+                                onHeadStartChange = viewModel::updateLobbyHeadStart,
+                                onGameModeChange = viewModel::updateLobbyGameMode,
+                                onBoundaryModeChange = viewModel::updateLobbyBoundaryMode,
+                                onBoundaryCenterChange = viewModel::updateLobbyBoundaryCenter,
+                                onRadiusChange = viewModel::updateLobbyRadius,
+                                onAddPolygonVertex = viewModel::addLobbyPolygonVertex,
+                                onUndoPolygonVertex = viewModel::undoLobbyPolygonVertex,
+                                onClearPolygon = viewModel::clearLobbyPolygon,
+                                onApplySavedPlayZone = viewModel::applySavedPlayZone,
+                                onGenerateNewSessionCode = viewModel::generateNewSessionCode,
+                                onLaunchMatch = { viewModel.startMatch() }
+                            )
+                        }
+                        composable(ROUTE_PROFILE) {
+                            ProfileScreen(
+                                preferences = preferences,
+                                userLeaderboardEntry = userEntry,
+                                serverSyncState = serverSyncState,
+                                onSaveCallsign = viewModel::updateCallsign,
+                                onPickProfilePhoto = viewModel::updateProfilePhotoFromUri,
+                                onResetProfilePhoto = viewModel::resetProfilePhotoToDefault,
+                                onToggleHaptics = viewModel::updateHaptics,
+                                onToggleOsmTiles = viewModel::updateOsmTiles,
+                                onRefreshServerSync = viewModel::refreshServerSync,
+                                onOpenLeaderboard = { navController.navigate(ROUTE_RANKING) },
+                                appUpdateStatus = appUpdateStatus,
+                                isCheckingUpdate = isCheckingUpdate,
+                                onCheckForUpdate = viewModel::checkForAppUpdate,
+                                onDownloadUpdate = openDownloadUrl
+                            )
+                        }
+                        composable(ROUTE_RANKING) {
+                            LeaderboardAndHistoryScreen(
+                                leaderboard = leaderboard,
+                                history = history,
+                                onClearHistory = viewModel::clearHistory,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (activeMatch != null) {
+            ActiveMatchScreen(
+                state = activeMatch,
+                tileManager = viewModel.tileManager,
+                osmTilesEnabled = preferences.osmTilesEnabled,
+                compassHeadingDeg = compassHeading,
+                liveGps = liveGps,
+                onSubmitCaptureCode = viewModel::submitCaptureCode,
+                onAbortMatch = viewModel::abortMatch,
+                onReturnToSalon = {
+                    if (navController.currentDestination?.route != ROUTE_SALON) {
+                        navController.navigate(ROUTE_SALON) {
+                            launchSingleTop = true
+                        }
+                    }
+                    viewModel.returnToSalonFromMatch()
+                },
+                onExitToHome = {
+                    navController.popBackStack(ROUTE_LOBBY, inclusive = false)
+                    viewModel.exitMatchToHome()
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun GpsRequiredGateScreen(
+    hasPermission: Boolean,
+    isSystemGpsEnabled: Boolean,
+    onRequestPermission: () -> Unit,
+    onOpenLocationSettings: () -> Unit,
+    onOpenAppSettings: () -> Unit
+) {
+    Scaffold(
+        containerColor = ObsidianBg,
+        contentWindowInsets = WindowInsets.safeDrawing
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(24.dp)
+                .testTag("gps_required_gate"),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                color = RadarSlate,
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 480.dp)
+                    .border(1.dp, SurfaceBorder, RoundedCornerShape(22.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (!hasPermission) RunnerEmeraldContainer else TacticalAmberContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (!hasPermission) Icons.Default.MyLocation else Icons.Default.LocationOff,
+                            contentDescription = "GPS requis",
+                            tint = if (!hasPermission) RunnerEmerald else TacticalAmber,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+
+                    Text(
+                        text = "GPS obligatoire",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+
+                    Text(
+                        text = if (!hasPermission) {
+                            "Manhunt nécessite l'accès à votre position GPS dès le lancement pour afficher la carte et localiser les joueurs."
+                        } else {
+                            "Le GPS du téléphone est désactivé. Activez la localisation dans les paramètres pour pouvoir jouer."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                        textAlign = TextAlign.Center
+                    )
+
+                    if (!hasPermission) {
+                        Button(
+                            onClick = onRequestPermission,
+                            colors = ButtonDefaults.buttonColors(containerColor = RunnerEmerald, contentColor = ObsidianBg),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 52.dp)
+                                .testTag("gps_gate_request_permission_button")
+                        ) {
+                            Text("Activer le GPS", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = onOpenAppSettings,
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp), tint = TextSecondary)
+                            Spacer(Modifier.size(8.dp))
+                            Text("Paramètres de l'application", color = TextSecondary)
+                        }
+                    } else if (!isSystemGpsEnabled) {
+                        Button(
+                            onClick = onOpenLocationSettings,
+                            colors = ButtonDefaults.buttonColors(containerColor = TacticalAmber, contentColor = ObsidianBg),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 52.dp)
+                                .testTag("gps_gate_open_location_settings_button")
+                        ) {
+                            Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(8.dp))
+                            Text("Activer la localisation", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

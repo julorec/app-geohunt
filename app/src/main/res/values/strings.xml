@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Manhunt GPS</string>
+    <string name="nav_lobby">QG</string>
+    <string name="nav_arenas">Arènes</string>
+    <string name="nav_history">Journal</string>
+    <string name="nav_profile">Profil</string>
+    <string name="role_runner">Fuyard</string>
+    <string name="role_hunter">Chasseur</string>
+    <string name="launch_hunt">LANCER LA TRAQUE</string>
+</resources>

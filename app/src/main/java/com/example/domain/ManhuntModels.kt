@@ -1,0 +1,532 @@
+package com.example.domain
+
+import java.util.Locale
+
+enum class PlayerRole(val labelFr: String, val taglineFr: String) {
+    RUNNER(
+        labelFr = "Fuyard",
+        taglineFr = "Évitez les chasseurs jusqu'à la fin du chrono."
+    ),
+    HUNTER(
+        labelFr = "Chasseur",
+        taglineFr = "Suivez les pings GPS et capturez tous les fuyards."
+    )
+}
+
+enum class MatchPhase(val labelFr: String) {
+    PREPARATION("AVANCE FUYARDS"),
+    HUNTING("TRAQUE ACTIVE"),
+    FINISHED("PARTIE TERMINÉE")
+}
+
+enum class PlayBoundaryMode(val labelFr: String) {
+    NONE("Aucune limite"),
+    CIRCLE("Rond"),
+    POLYGON("Polygone")
+}
+
+data class SavedPlayZone(
+    val id: Long = 0L,
+    val name: String,
+    val boundaryMode: PlayBoundaryMode,
+    val center: GeoPoint,
+    val radiusMeters: Double = 400.0,
+    val vertices: List<GeoPoint> = emptyList()
+)
+
+data class LobbyPlayer(
+    val id: String,
+    val callsign: String,
+    val role: PlayerRole,
+    val isHuman: Boolean = true,
+    val isHost: Boolean = false,
+    val isReady: Boolean = false,
+    val avatarData: String? = null
+)
+
+fun defaultLobbyRoster(
+    hostCallsign: String,
+    humanRole: PlayerRole = PlayerRole.HUNTER,
+    hostAvatarData: String? = null
+): List<LobbyPlayer> {
+    val cleanHost = hostCallsign.ifBlank { "Agent" }
+    return listOf(
+        LobbyPlayer(
+            id = "human",
+            callsign = cleanHost,
+            role = humanRole,
+            isHuman = true,
+            isHost = true,
+            isReady = true,
+            avatarData = hostAvatarData
+        )
+    )
+}
+
+enum class MatchOutcome(val labelFr: String) {
+    HUNTERS_WIN("Victoire des Chasseurs"),
+    RUNNERS_WIN("Victoire des Fuyards"),
+    ABORTED("Traque interrompue")
+}
+
+enum class GameMode(
+    val labelFr: String,
+    val descriptionFr: String
+) {
+    CLASSIC(
+        labelFr = "Classique",
+        descriptionFr = "Un fuyard attrapé est éliminé jusqu'à la fin de la partie."
+    ),
+    ZOMBIE(
+        labelFr = "Zombie",
+        descriptionFr = "Chaque fuyard attrapé devient chasseur et traque les survivants."
+    ),
+    STORM(
+        labelFr = "Tempête",
+        descriptionFr = "Zone circulaire qui rétrécit au fil du temps (cercle obligatoire et réglable)."
+    )
+}
+
+data class MatchConfig(
+    val arenaId: Long = 0L,
+    val arenaName: String = "Secteur libre",
+    val sessionCode: String = "433454",
+    val center: GeoPoint = GeoPoint(48.8566, 2.3522),
+    val isHost: Boolean = true,
+    val hostCallsign: String = "Agent",
+    val guestAssignedRole: PlayerRole = PlayerRole.RUNNER,
+    val playerRole: PlayerRole = PlayerRole.HUNTER,
+    val playerCallsign: String = "Agent",
+    val lobbyPlayers: List<LobbyPlayer> = defaultLobbyRoster(playerCallsign, playerRole),
+    val durationSeconds: Int = 600,
+    val headStartSeconds: Int = 20,
+    val pingIntervalSeconds: Int = 30,
+    val boundaryMode: PlayBoundaryMode = PlayBoundaryMode.NONE,
+    val initialRadiusMeters: Double = 500.0,
+    val boundaryPolygon: List<GeoPoint> = emptyList(),
+    val shrinkingZoneEnabled: Boolean = false,
+    val capturedBecomesHunter: Boolean = false,
+    val hunterCount: Int = 1,
+    val runnerCount: Int = 0
+) {
+    val gameMode: GameMode
+        get() = when {
+            shrinkingZoneEnabled -> GameMode.STORM
+            capturedBecomesHunter -> GameMode.ZOMBIE
+            else -> GameMode.CLASSIC
+        }
+
+    fun withGameMode(
+        mode: GameMode,
+        fallbackCenter: GeoPoint = center
+    ): MatchConfig = when (mode) {
+        GameMode.CLASSIC -> copy(
+            capturedBecomesHunter = false,
+            shrinkingZoneEnabled = false
+        )
+        GameMode.ZOMBIE -> copy(
+            capturedBecomesHunter = true,
+            shrinkingZoneEnabled = false
+        )
+        GameMode.STORM -> copy(
+            capturedBecomesHunter = false,
+            shrinkingZoneEnabled = true,
+            boundaryMode = PlayBoundaryMode.CIRCLE,
+            center = fallbackCenter
+        )
+    }
+
+    val hasValidTeams: Boolean
+        get() = lobbyPlayers.any { it.role == PlayerRole.HUNTER } &&
+            lobbyPlayers.any { it.role == PlayerRole.RUNNER }
+
+    val nonHostPlayers: List<LobbyPlayer>
+        get() = lobbyPlayers.filter { !it.isHost }
+
+    val allGuestsReady: Boolean
+        get() = nonHostPlayers.isNotEmpty() && nonHostPlayers.all { it.isReady }
+
+    val myLobbyPlayer: LobbyPlayer?
+        get() = lobbyPlayers.firstOrNull { it.id == "human" || (it.isHuman && it.isHost == isHost) }
+
+    val amIReady: Boolean
+        get() = isHost || (myLobbyPlayer?.isReady == true)
+
+    fun isInsidePlayBoundary(
+        point: GeoPoint,
+        activeCircleRadiusMeters: Double = initialRadiusMeters,
+        gpsToleranceMeters: Double = 0.0
+    ): Boolean {
+        val safeTolerance = gpsToleranceMeters.coerceIn(0.0, 50.0)
+        return when (boundaryMode) {
+            PlayBoundaryMode.NONE -> true
+            PlayBoundaryMode.CIRCLE -> {
+                GeoUtils.distanceMeters(center, point) <= activeCircleRadiusMeters + safeTolerance
+            }
+            PlayBoundaryMode.POLYGON -> {
+                if (boundaryPolygon.size < 3) true
+                else GeoUtils.isPointInPolygon(point, boundaryPolygon) ||
+                    (safeTolerance > 0.0 && GeoUtils.distanceToPolygonBoundaryMeters(point, boundaryPolygon) <= safeTolerance)
+            }
+        }
+    }
+}
+
+object MatchQrCodec {
+    private const val PREFIX = "MANHUNT3"
+    private const val LEGACY_PREFIX = "MANHUNT2"
+
+    fun encode(config: MatchConfig): String {
+        val safeArena = config.arenaName.replace("|", " ").take(32)
+        val safeHost = config.hostCallsign.replace("|", " ").take(20)
+        val polyStr = if (config.boundaryMode == PlayBoundaryMode.POLYGON && config.boundaryPolygon.size >= 3) {
+            config.boundaryPolygon.take(12).joinToString(";") {
+                String.format(Locale.US, "%.5f,%.5f", it.latitude, it.longitude)
+            }
+        } else {
+            ""
+        }
+        val assignedForGuest = config.lobbyPlayers
+            .firstOrNull { !it.isHost }?.role ?: config.guestAssignedRole
+        val hostRole = config.lobbyPlayers.firstOrNull { it.isHost }?.role ?: config.playerRole
+        return listOf(
+            PREFIX,
+            config.sessionCode,
+            safeArena,
+            String.format(Locale.US, "%.5f", config.center.latitude),
+            String.format(Locale.US, "%.5f", config.center.longitude),
+            config.boundaryMode.name,
+            config.initialRadiusMeters.toInt().toString(),
+            config.durationSeconds.toString(),
+            config.pingIntervalSeconds.toString(),
+            config.headStartSeconds.toString(),
+            if (config.shrinkingZoneEnabled) "1" else "0",
+            if (config.capturedBecomesHunter) "1" else "0",
+            polyStr,
+            safeHost,
+            assignedForGuest.name,
+            hostRole.name
+        ).joinToString("|")
+    }
+
+    fun decode(raw: String, joinerCallsign: String): MatchConfig? {
+        val trimmed = raw.trim()
+        val parts = trimmed.split("|")
+        if (parts.size >= 12 && (parts[0] == PREFIX || parts[0] == LEGACY_PREFIX)) {
+            val lat = parts[3].toDoubleOrNull() ?: return null
+            val lon = parts[4].toDoubleOrNull() ?: return null
+            val mode = PlayBoundaryMode.entries.firstOrNull { it.name == parts[5] } ?: PlayBoundaryMode.NONE
+            val radius = parts[6].toDoubleOrNull()?.coerceIn(100.0, 3000.0) ?: 500.0
+            val duration = parts[7].toIntOrNull()?.coerceIn(120, 3600) ?: 600
+            val ping = parts[8].toIntOrNull()?.coerceIn(10, 180) ?: 30
+            val headStart = parts[9].toIntOrNull()?.coerceIn(0, 180) ?: 20
+            val shrink = parts[10] == "1"
+            val convert = parts[11] == "1"
+            val poly = if (parts.size >= 13 && parts[12].isNotBlank()) {
+                parts[12].split(";").mapNotNull { pair ->
+                    val coords = pair.split(",")
+                    val pLat = coords.getOrNull(0)?.toDoubleOrNull()
+                    val pLon = coords.getOrNull(1)?.toDoubleOrNull()
+                    if (pLat != null && pLon != null) GeoPoint(pLat, pLon) else null
+                }
+            } else {
+                emptyList()
+            }
+            val hostName = parts.getOrNull(13)?.takeIf { it.isNotBlank() } ?: "Hôte"
+            val assignedRole = parts.getOrNull(14)?.let { r ->
+                PlayerRole.entries.firstOrNull { it.name == r }
+            } ?: PlayerRole.RUNNER
+            val hostRole = parts.getOrNull(15)?.let { r ->
+                PlayerRole.entries.firstOrNull { it.name == r }
+            } ?: if (assignedRole == PlayerRole.RUNNER) PlayerRole.HUNTER else PlayerRole.RUNNER
+
+            val finalCenter = if (mode == PlayBoundaryMode.POLYGON && poly.size >= 3) {
+                GeoUtils.polygonCentroid(poly)
+            } else {
+                GeoPoint(lat, lon)
+            }
+            val roster = listOf(
+                LobbyPlayer(id = "host_remote", callsign = hostName, role = hostRole, isHuman = true, isHost = true),
+                LobbyPlayer(id = "human", callsign = joinerCallsign, role = assignedRole, isHuman = true, isHost = false)
+            )
+            val normalizedBoundaryMode = if (shrink) PlayBoundaryMode.CIRCLE else mode
+            val normalizedConvert = if (shrink) false else convert
+            return MatchConfig(
+                sessionCode = parts[1].ifBlank { "433454" },
+                arenaName = parts[2].ifBlank { "Salon QR" },
+                center = finalCenter,
+                isHost = false,
+                hostCallsign = hostName,
+                guestAssignedRole = assignedRole,
+                playerRole = assignedRole,
+                playerCallsign = joinerCallsign,
+                lobbyPlayers = roster,
+                hunterCount = roster.count { it.role == PlayerRole.HUNTER },
+                runnerCount = roster.count { it.role == PlayerRole.RUNNER },
+                boundaryMode = normalizedBoundaryMode,
+                initialRadiusMeters = radius,
+                boundaryPolygon = poly,
+                durationSeconds = duration,
+                pingIntervalSeconds = ping,
+                headStartSeconds = headStart,
+                shrinkingZoneEnabled = shrink,
+                capturedBecomesHunter = normalizedConvert
+            )
+        }
+        return null
+    }
+}
+
+data class AgentState(
+    val id: String,
+    val callsign: String,
+    val role: PlayerRole,
+    val isHuman: Boolean,
+    val position: GeoPoint,
+    val bearingDeg: Double = 0.0,
+    val captured: Boolean = false,
+    val outOfZone: Boolean = false,
+    val trail: List<GeoPoint> = emptyList(),
+    val secretCode: String = "",
+    val avatarData: String? = null,
+    val initialRole: PlayerRole = role,
+    val survivalSeconds: Int = 0,
+    val capturesCount: Int = 0,
+    val wasCaptured: Boolean = captured
+)
+
+data class PingMarker(
+    val id: String,
+    val agentId: String,
+    val callsign: String,
+    val position: GeoPoint,
+    val emittedAtSecond: Int,
+    val isOutOfZoneAlert: Boolean = false,
+    val avatarData: String? = null
+)
+
+data class TacticalEvent(
+    val id: String,
+    val timestampSec: Int,
+    val messageFr: String,
+    val severity: EventSeverity = EventSeverity.INFO
+)
+
+enum class EventSeverity {
+    INFO,
+    WARNING,
+    CRITICAL,
+    SUCCESS
+}
+
+data class MatchScoreBreakdown(
+    val survivalMinutes: Int = 0,
+    val survivalPoints: Int = 0,
+    val capturesCount: Int = 0,
+    val capturePoints: Int = 0,
+    val lastRunnerCapturedBonus: Int = 0,
+    val victoryBonus: Int = 0,
+    val uncapturedRunnerWinMultiplierApplied: Boolean = false
+) {
+    val total: Int
+        get() = survivalPoints + capturePoints + lastRunnerCapturedBonus + victoryBonus
+}
+
+data class AgentPostGameScore(
+    val agent: AgentState,
+    val wasCaptured: Boolean,
+    val wasLastRunnerCaptured: Boolean,
+    val won: Boolean,
+    val breakdown: MatchScoreBreakdown
+)
+
+object ManhuntScoring {
+    const val POINTS_PER_SURVIVED_MINUTE = 5
+    const val POINTS_PER_CAPTURE = 25
+    const val POINTS_LAST_RUNNER_CAPTURED = 100
+    const val POINTS_RUNNER_WIN_BASE = 150
+    const val RUNNER_UNCAPTURED_MULTIPLIER = 2
+    const val POINTS_HUNTER_WIN = 300
+
+    fun calculateBreakdown(
+        currentRole: PlayerRole,
+        initialRole: PlayerRole,
+        outcome: MatchOutcome?,
+        humanSurvivalSeconds: Int,
+        humanCapturesCount: Int,
+        humanWasCaptured: Boolean,
+        humanWasLastRunnerCaptured: Boolean
+    ): MatchScoreBreakdown {
+        val survivalMinutes = (humanSurvivalSeconds.coerceAtLeast(0)) / 60
+        val survivalPoints = if (initialRole == PlayerRole.RUNNER || currentRole == PlayerRole.RUNNER) {
+            survivalMinutes * POINTS_PER_SURVIVED_MINUTE
+        } else {
+            0
+        }
+        val capturePoints = humanCapturesCount.coerceAtLeast(0) * POINTS_PER_CAPTURE
+        val lastRunnerBonus = if (outcome == MatchOutcome.HUNTERS_WIN && humanWasLastRunnerCaptured) {
+            POINTS_LAST_RUNNER_CAPTURED
+        } else {
+            0
+        }
+        var uncapturedX2 = false
+        val victoryBonus = when (outcome) {
+            MatchOutcome.HUNTERS_WIN -> {
+                if (currentRole == PlayerRole.HUNTER && !humanWasLastRunnerCaptured) {
+                    POINTS_HUNTER_WIN
+                } else {
+                    0
+                }
+            }
+            MatchOutcome.RUNNERS_WIN -> {
+                if (currentRole == PlayerRole.RUNNER) {
+                    if (!humanWasCaptured) {
+                        uncapturedX2 = true
+                        POINTS_RUNNER_WIN_BASE * RUNNER_UNCAPTURED_MULTIPLIER
+                    } else {
+                        POINTS_RUNNER_WIN_BASE
+                    }
+                } else {
+                    0
+                }
+            }
+            MatchOutcome.ABORTED, null -> 0
+        }
+        return MatchScoreBreakdown(
+            survivalMinutes = survivalMinutes,
+            survivalPoints = survivalPoints,
+            capturesCount = humanCapturesCount.coerceAtLeast(0),
+            capturePoints = capturePoints,
+            lastRunnerCapturedBonus = lastRunnerBonus,
+            victoryBonus = victoryBonus,
+            uncapturedRunnerWinMultiplierApplied = uncapturedX2
+        )
+    }
+}
+
+data class LiveMatchState(
+    val config: MatchConfig,
+    val phase: MatchPhase = MatchPhase.PREPARATION,
+    val elapsedSeconds: Int = 0,
+    val remainingSeconds: Int = config.durationSeconds,
+    val headStartRemainingSeconds: Int = config.headStartSeconds,
+    val nextPingInSeconds: Int = config.pingIntervalSeconds,
+    val currentZoneRadiusMeters: Double = config.initialRadiusMeters,
+    val nextZoneRadiusMeters: Double = config.initialRadiusMeters,
+    val agents: List<AgentState> = emptyList(),
+    val pings: List<PingMarker> = emptyList(),
+    val events: List<TacticalEvent> = emptyList(),
+    val humanDistanceMeters: Double = 0.0,
+    val humanCapturesCount: Int = 0,
+    val humanEvasionsCount: Int = 0,
+    val initialHumanRole: PlayerRole = config.playerRole,
+    val humanSurvivalSeconds: Int = 0,
+    val humanWasCaptured: Boolean = false,
+    val humanWasLastRunnerCaptured: Boolean = false,
+    val lastCapturedAgentId: String? = null,
+    val wasInProximityDanger: Boolean = false,
+    val nearestThreatOrTargetMeters: Double? = null,
+    val nearestThreatOrTargetBearingDeg: Double? = null,
+    val lastHumanGpsAccuracyMeters: Float = 0f,
+    val outcome: MatchOutcome? = null,
+    val scoreEarned: Int = 0
+) {
+    val humanAgent: AgentState? get() = agents.firstOrNull { it.isHuman }
+    val activeRunnersCount: Int get() = agents.count { it.role == PlayerRole.RUNNER && !it.captured }
+
+    val didHumanWin: Boolean
+        get() {
+            val roleNow = humanAgent?.role ?: config.playerRole
+            return when (outcome) {
+                MatchOutcome.HUNTERS_WIN -> roleNow == PlayerRole.HUNTER && !humanWasLastRunnerCaptured
+                MatchOutcome.RUNNERS_WIN -> roleNow == PlayerRole.RUNNER
+                else -> false
+            }
+        }
+
+    val scoreBreakdown: MatchScoreBreakdown
+        get() = ManhuntScoring.calculateBreakdown(
+            currentRole = humanAgent?.role ?: config.playerRole,
+            initialRole = initialHumanRole,
+            outcome = outcome,
+            humanSurvivalSeconds = humanSurvivalSeconds,
+            humanCapturesCount = humanCapturesCount,
+            humanWasCaptured = humanWasCaptured || (humanAgent?.captured == true),
+            humanWasLastRunnerCaptured = humanWasLastRunnerCaptured
+        )
+
+    val playerScoreSummaries: List<AgentPostGameScore>
+        get() = agents.map { agent ->
+            if (agent.isHuman) {
+                val capturedFlag = humanWasCaptured || agent.captured || agent.wasCaptured
+                val breakdown = scoreBreakdown
+                AgentPostGameScore(
+                    agent = agent,
+                    wasCaptured = capturedFlag,
+                    wasLastRunnerCaptured = humanWasLastRunnerCaptured,
+                    won = didHumanWin,
+                    breakdown = breakdown
+                )
+            } else {
+                val capturedFlag = agent.wasCaptured || agent.captured ||
+                    (agent.initialRole == PlayerRole.RUNNER && agent.role == PlayerRole.HUNTER)
+                val isLastCaptured = outcome == MatchOutcome.HUNTERS_WIN &&
+                    lastCapturedAgentId == agent.id &&
+                    agent.initialRole == PlayerRole.RUNNER
+                val breakdown = ManhuntScoring.calculateBreakdown(
+                    currentRole = agent.role,
+                    initialRole = agent.initialRole,
+                    outcome = outcome,
+                    humanSurvivalSeconds = agent.survivalSeconds,
+                    humanCapturesCount = agent.capturesCount,
+                    humanWasCaptured = capturedFlag,
+                    humanWasLastRunnerCaptured = isLastCaptured
+                )
+                val agentWon = when (outcome) {
+                    MatchOutcome.HUNTERS_WIN -> agent.role == PlayerRole.HUNTER && !isLastCaptured
+                    MatchOutcome.RUNNERS_WIN -> agent.role == PlayerRole.RUNNER
+                    else -> false
+                }
+                AgentPostGameScore(
+                    agent = agent,
+                    wasCaptured = capturedFlag,
+                    wasLastRunnerCaptured = isLastCaptured,
+                    won = agentWon,
+                    breakdown = breakdown
+                )
+            }
+        }.sortedWith(
+            compareByDescending<AgentPostGameScore> { it.breakdown.total }
+                .thenByDescending { it.agent.isHuman }
+                .thenBy { it.agent.callsign.lowercase() }
+        )
+}
+
+object MapVisibilityPolicy {
+    fun areRunnerPingsVisible(viewerRole: PlayerRole?): Boolean {
+        return viewerRole == PlayerRole.HUNTER
+    }
+
+    fun isAgentVisibleToViewer(
+        viewer: AgentState?,
+        target: AgentState
+    ): Boolean {
+        if (target.isHuman || target.captured) return false
+        val viewerRole = viewer?.role ?: return false
+        return when (viewerRole) {
+            PlayerRole.RUNNER -> {
+                // Les fuyards ne voient que les autres fuyards (les chasseurs ne sont jamais révélés, même hors zone).
+                target.role == PlayerRole.RUNNER
+            }
+            PlayerRole.HUNTER -> {
+                // Les chasseurs voient leurs alliés chasseurs et les fuyards hors zone révélés
+                // (les autres fuyards apparaissent uniquement via les pings périodiques, sans détection de proximité).
+                if (target.role == PlayerRole.HUNTER) {
+                    true
+                } else {
+                    target.outOfZone
+                }
+            }
+        }
+    }
+}

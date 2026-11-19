@@ -1,0 +1,621 @@
+package com.example.ui.screens
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Vibration
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
+import com.example.data.local.LeaderboardEntryEntity
+import com.example.data.local.PlayerPreferences
+import com.example.data.remote.AppUpdateStatus
+import com.example.data.remote.ServerSyncState
+import com.example.ui.components.PlayerAvatarCircle
+import com.example.ui.theme.ElevatedSlate
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.RadarSlate
+import com.example.ui.theme.RunnerEmerald
+import com.example.ui.theme.RunnerEmeraldContainer
+import com.example.ui.theme.SurfaceBorder
+import com.example.ui.theme.TacticalAmber
+import com.example.ui.theme.TacticalAmberContainer
+import com.example.ui.theme.TelemetryCyan
+import com.example.ui.theme.TelemetryCyanContainer
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+
+@Composable
+fun ProfileScreen(
+    preferences: PlayerPreferences,
+    userLeaderboardEntry: LeaderboardEntryEntity?,
+    serverSyncState: ServerSyncState,
+    onSaveCallsign: (String) -> Unit,
+    onPickProfilePhoto: (Uri) -> Unit,
+    onResetProfilePhoto: () -> Unit,
+    onToggleHaptics: (Boolean) -> Unit,
+    onToggleOsmTiles: (Boolean) -> Unit,
+    onRefreshServerSync: () -> Unit,
+    onOpenLeaderboard: () -> Unit,
+    appUpdateStatus: AppUpdateStatus = AppUpdateStatus.UpToDate,
+    isCheckingUpdate: Boolean = false,
+    onCheckForUpdate: () -> Unit = {},
+    onDownloadUpdate: (String) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    var callsignDraft by remember { mutableStateOf(preferences.callsign) }
+    LaunchedEffect(preferences.callsign) {
+        callsignDraft = preferences.callsign
+    }
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onPickProfilePhoto(uri)
+        }
+    }
+
+    val totalPts = userLeaderboardEntry?.totalPoints ?: 0
+    val level = (totalPts / 100) + 1
+    val xpInLevel = totalPts % 100
+    val rankTitle = when {
+        totalPts >= 5000 -> "Légende"
+        totalPts >= 3000 -> "Ombre Élite"
+        totalPts >= 1500 -> "Traqueur"
+        totalPts >= 500 -> "Éclaireur"
+        else -> "Recrue"
+    }
+
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 620.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Profil",
+                        style = MaterialTheme.typography.displaySmall,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "$rankTitle · $totalPts pts",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                }
+            }
+
+            // Level & Leaderboard access card
+            item {
+                Surface(
+                    color = RadarSlate,
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, SurfaceBorder, RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(22.dp))
+                        .clickable { onOpenLeaderboard() }
+                        .testTag("profile_open_leaderboard")
+                ) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                color = RunnerEmeraldContainer,
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier.border(
+                                    1.dp,
+                                    RunnerEmerald.copy(alpha = 0.55f),
+                                    RoundedCornerShape(20.dp)
+                                )
+                            ) {
+                                Text(
+                                    text = "Niveau $level · $rankTitle",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = RunnerEmerald,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text("Classement", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = "Classement",
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        LinearProgressIndicator(
+                            progress = { (xpInLevel / 100f).coerceIn(0.03f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape),
+                            color = RunnerEmerald,
+                            trackColor = ElevatedSlate
+                        )
+
+                        Text(
+                            text = "$xpInLevel / 100 XP vers le niveau ${level + 1}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+
+            // Callsign card
+            item {
+                Text(
+                    text = "Identité",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    color = RadarSlate,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, SurfaceBorder, RoundedCornerShape(20.dp))
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            PlayerAvatarCircle(
+                                callsign = preferences.callsign,
+                                avatarData = preferences.avatarData,
+                                borderColor = RunnerEmerald,
+                                size = 64.dp,
+                                borderWidth = 2.5.dp
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("Photo de profil", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            photoPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("choose_avatar_button")
+                                    ) {
+                                        Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = if (preferences.avatarData == null) "Choisir" else "Changer",
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                    if (preferences.avatarData != null) {
+                                        OutlinedButton(
+                                            onClick = onResetProfilePhoto,
+                                            shape = RoundedCornerShape(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                            modifier = Modifier
+                                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                                .testTag("reset_avatar_button")
+                                        ) {
+                                            Icon(Icons.Default.RestartAlt, contentDescription = "Avatar par défaut", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = SurfaceBorder)
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            ProfileIconBadge(
+                                icon = Icons.Default.Badge,
+                                tint = TelemetryCyan,
+                                bg = TelemetryCyanContainer
+                            )
+                            Text("Pseudo en partie", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = callsignDraft,
+                                onValueChange = { callsignDraft = it.take(20) },
+                                label = { Text("Nom de joueur") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f).testTag("callsign_input")
+                            )
+                            Button(
+                                onClick = { onSaveCallsign(callsignDraft) },
+                                colors = ButtonDefaults.buttonColors(containerColor = RunnerEmerald, contentColor = ObsidianBg),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 54.dp, minHeight = 54.dp)
+                                    .testTag("save_callsign_button")
+                            ) {
+                                Icon(Icons.Default.Save, contentDescription = "Sauvegarder")
+                            }
+                        }
+                        val connected = serverSyncState == ServerSyncState.CONNECTED
+                        Surface(
+                            color = ElevatedSlate,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(onClick = onRefreshServerSync)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = serverSyncState.labelFr,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (connected) RunnerEmerald else TacticalAmber
+                                )
+                                Text(
+                                    text = if (preferences.playerId.isNotBlank()) "ID ${preferences.playerId.take(8)}" else "ID --",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Preferences card
+            item {
+                Text(
+                    text = "Préférences",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    color = RadarSlate,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, SurfaceBorder, RoundedCornerShape(20.dp))
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        PrefSwitchRow(
+                            icon = Icons.Default.Vibration,
+                            iconTint = TacticalAmber,
+                            iconBg = TacticalAmberContainer,
+                            title = "Vibrations",
+                            subtitle = "Vibre lors des pings, captures et alertes",
+                            checked = preferences.hapticsEnabled,
+                            onCheckedChange = onToggleHaptics
+                        )
+                        HorizontalDivider(color = SurfaceBorder)
+                        PrefSwitchRow(
+                            icon = Icons.Default.Map,
+                            iconTint = TelemetryCyan,
+                            iconBg = TelemetryCyanContainer,
+                            title = "Carte OpenStreetMap",
+                            subtitle = "Affiche les rues réelles sous le radar",
+                            checked = preferences.osmTilesEnabled,
+                            onCheckedChange = onToggleOsmTiles
+                        )
+                    }
+                }
+            }
+
+            // Rules card
+            item {
+                Text(
+                    text = "Règles du jeu",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    color = RadarSlate,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, SurfaceBorder, RoundedCornerShape(20.dp))
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ManualItem(
+                            number = "1",
+                            title = "Salon en ligne & vrais joueurs",
+                            body = "L'hôte crée un salon en ligne, partage le QR code ou code, puis attribue le rôle Chasseur ou Fuyard à chaque joueur avant de lancer."
+                        )
+                        HorizontalDivider(color = SurfaceBorder)
+                        ManualItem(
+                            number = "2",
+                            title = "Carte des fuyards (actualisation 30s)",
+                            body = "La position des fuyards reste affichée de manière fixe avec leur photo et pseudo jusqu'à l'actualisation suivante (30s par défaut). Le GPS et le serveur sont obligatoires."
+                        )
+                        HorizontalDivider(color = SurfaceBorder)
+                        ManualItem(
+                            number = "3",
+                            title = "Capture à tout moment par code",
+                            body = "Sans détection de proximité : appuyez sur Attraper à n'importe quel moment et saisissez le code secret à 4 chiffres du fuyard."
+                        )
+                        HorizontalDivider(color = SurfaceBorder)
+                        ManualItem(
+                            number = "4",
+                            title = "Limite de jeu (Zone)",
+                            body = "Jouez sans zone (libre) ou définissez un Rond ou un Polygone sur la carte. Sortir d'une zone définie révèle immédiatement votre position aux chasseurs."
+                        )
+                    }
+                }
+            }
+
+            // Application version & Supabase update status card
+            item {
+                Text(
+                    text = "Application",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                Spacer(Modifier.height(8.dp))
+                val availableInfo = when (appUpdateStatus) {
+                    is AppUpdateStatus.OptionalAvailable -> appUpdateStatus.info
+                    is AppUpdateStatus.RequiredBlocked -> appUpdateStatus.info
+                    AppUpdateStatus.UpToDate -> null
+                }
+                Surface(
+                    color = RadarSlate,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            1.dp,
+                            if (availableInfo != null) RunnerEmerald.copy(alpha = 0.5f) else SurfaceBorder,
+                            RoundedCornerShape(20.dp)
+                        )
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            ) {
+                                ProfileIconBadge(
+                                    icon = Icons.Default.SystemUpdate,
+                                    tint = if (availableInfo != null) RunnerEmerald else TelemetryCyan,
+                                    bg = if (availableInfo != null) RunnerEmeraldContainer else TelemetryCyanContainer
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = if (availableInfo != null) {
+                                            "Version v${availableInfo.latestVersionName} disponible sur Supabase"
+                                        } else {
+                                            "Application à jour"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (availableInfo != null) RunnerEmerald else TextSecondary
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onCheckForUpdate,
+                                enabled = !isCheckingUpdate,
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("profile_check_update_button")
+                            ) {
+                                if (isCheckingUpdate) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = TextSecondary)
+                                } else {
+                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Text("Vérifier", maxLines = 1, softWrap = false)
+                            }
+
+                            if (availableInfo != null && availableInfo.downloadUrl.isNotBlank()) {
+                                Button(
+                                    onClick = { onDownloadUpdate(availableInfo.downloadUrl) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = RunnerEmerald, contentColor = ObsidianBg),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("profile_download_update_button")
+                                ) {
+                                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Mettre à jour", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileIconBadge(
+    icon: ImageVector,
+    tint: Color,
+    bg: Color
+) {
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun PrefSwitchRow(
+    icon: ImageVector,
+    iconTint: Color,
+    iconBg: Color,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.weight(1f).padding(end = 8.dp)
+        ) {
+            ProfileIconBadge(icon = icon, tint = iconTint, bg = iconBg)
+            Column {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = ObsidianBg,
+                checkedTrackColor = RunnerEmerald
+            )
+        )
+    }
+}
+
+@Composable
+private fun ManualItem(number: String, title: String, body: String) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Surface(
+            color = ElevatedSlate,
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.size(26.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(number, style = MaterialTheme.typography.labelLarge, color = RunnerEmerald, fontWeight = FontWeight.Bold)
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+            Text(body, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+        }
+    }
+}
