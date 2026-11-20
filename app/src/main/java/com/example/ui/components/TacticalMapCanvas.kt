@@ -48,6 +48,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -93,11 +95,31 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-// Fond cartographique sombre assorti aux tuiles tactiques pendant le chargement
-private val MapPaperFallback = Color(0xFF16222B)
+// Fond papier mat assorti aux tuiles OpenStreetMap épurées à faible contraste
+private val MapPaperFallback = Color(0xFFECEBE6)
+private val MapZoneEmerald = Color(0xFF16A34A)
+private val MapStormAmber = Color(0xFFD97706)
 
-private const val MIN_MAP_ZOOM = 2.5
-private const val MAX_MAP_ZOOM = 20.0
+// Filtre GPU non-destructif : adoucit légèrement le contraste et la saturation tout en
+// conservant 100 % de la netteté Retina @2x des rues, parcs, bâtiments et noms de voies.
+private val LowContrastOsmColorFilter: ColorFilter = run {
+    val desat = ColorMatrix().apply { setToSaturation(0.76f) }
+    val contrast = 0.91f
+    val translate = 10f
+    val softTone = ColorMatrix(
+        floatArrayOf(
+            contrast, 0f, 0f, 0f, translate,
+            0f, contrast, 0f, 0f, translate,
+            0f, 0f, contrast * 0.985f, 0f, translate,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+    softTone.timesAssign(desat)
+    ColorFilter.colorMatrix(softTone)
+}
+
+private const val MIN_MAP_ZOOM = 2.0
+private const val MAX_MAP_ZOOM = 19.5
 private val SCALE_BAR_STEPS_METERS = doubleArrayOf(
     10.0, 20.0, 50.0, 100.0, 200.0, 500.0,
     1_000.0, 2_000.0, 5_000.0, 10_000.0, 20_000.0, 50_000.0,
@@ -105,8 +127,8 @@ private val SCALE_BAR_STEPS_METERS = doubleArrayOf(
 )
 
 private fun computeDpiTileBasePx(density: Float): Double {
-    // Equilibre optimal netteté / lisibilité pour tuiles 256px (OSM-FR jusqu'au zoom 20)
-    return (165f * density).coerceIn(256f, 420f).toDouble()
+    // Dimensionnement natif pour tuiles HD @2x (512px) : rues nettes et noms lisibles en courant
+    return (240f * density).coerceIn(384f, 640f).toDouble()
 }
 
 private fun normalizeAngleSigned(deg: Float): Float {
@@ -313,7 +335,7 @@ fun TacticalMatchMap(
                 osmTilesEnabled = osmTilesEnabled
             )
 
-            // 2. Limite de zone (halo contrasté pour parfaite lisibilité sur fond coloré)
+            // 2. Limite de zone (halo blanc discret + contour net sur carte OSM épurée)
             when (matchState.config.boundaryMode) {
                 PlayBoundaryMode.NONE -> Unit
                 PlayBoundaryMode.CIRCLE -> {
@@ -321,40 +343,40 @@ fun TacticalMatchMap(
                     val zoneRadiusPx = metersToPx(matchState.currentZoneRadiusMeters)
 
                     drawCircle(
-                        color = RunnerEmerald.copy(alpha = 0.08f),
+                        color = MapZoneEmerald.copy(alpha = 0.08f),
                         radius = zoneRadiusPx,
                         center = zoneCenterPx
                     )
                     drawCircle(
-                        color = ObsidianBg.copy(alpha = 0.45f),
+                        color = Color.White.copy(alpha = 0.78f),
                         radius = zoneRadiusPx,
                         center = zoneCenterPx,
-                        style = Stroke(width = 5.5.dp.toPx())
+                        style = Stroke(width = 6.dp.toPx())
                     )
                     drawCircle(
-                        color = RunnerEmerald,
+                        color = MapZoneEmerald,
                         radius = zoneRadiusPx,
                         center = zoneCenterPx,
-                        style = Stroke(width = 3.dp.toPx())
+                        style = Stroke(width = 3.2.dp.toPx())
                     )
 
                     if (matchState.config.shrinkingZoneEnabled && matchState.nextZoneRadiusMeters < matchState.currentZoneRadiusMeters - 5.0) {
                         val nextPx = metersToPx(matchState.nextZoneRadiusMeters)
                         drawCircle(
-                            color = ObsidianBg.copy(alpha = 0.45f),
+                            color = Color.White.copy(alpha = 0.75f),
                             radius = nextPx,
                             center = zoneCenterPx,
                             style = Stroke(
-                                width = 3.6.dp.toPx(),
+                                width = 4.2.dp.toPx(),
                                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 12f), 0f)
                             )
                         )
                         drawCircle(
-                            color = TacticalAmber,
+                            color = MapStormAmber,
                             radius = nextPx,
                             center = zoneCenterPx,
                             style = Stroke(
-                                width = 2.dp.toPx(),
+                                width = 2.4.dp.toPx(),
                                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 12f), 0f)
                             )
                         )
@@ -369,16 +391,16 @@ fun TacticalMatchMap(
                             if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
                         }
                         path.close()
-                        drawPath(path = path, color = RunnerEmerald.copy(alpha = 0.10f), style = Fill)
+                        drawPath(path = path, color = MapZoneEmerald.copy(alpha = 0.09f), style = Fill)
                         drawPath(
                             path = path,
-                            color = ObsidianBg.copy(alpha = 0.45f),
-                            style = Stroke(width = 5.5.dp.toPx())
+                            color = Color.White.copy(alpha = 0.78f),
+                            style = Stroke(width = 6.dp.toPx())
                         )
                         drawPath(
                             path = path,
-                            color = RunnerEmerald,
-                            style = Stroke(width = 3.dp.toPx())
+                            color = MapZoneEmerald,
+                            style = Stroke(width = 3.2.dp.toPx())
                         )
                     }
                 }
@@ -922,33 +944,33 @@ fun PlayBoundaryEditorMap(
             when (boundaryMode) {
                 PlayBoundaryMode.NONE -> {
                     val pt = toScreen(center)
-                    drawCircle(color = ObsidianBg.copy(alpha = 0.25f), radius = 14.dp.toPx(), center = pt)
-                    drawCircle(color = ObsidianBg, radius = 6.dp.toPx(), center = pt)
-                    drawCircle(color = RunnerEmerald, radius = 4.dp.toPx(), center = pt)
+                    drawCircle(color = MapZoneEmerald.copy(alpha = 0.22f), radius = 15.dp.toPx(), center = pt)
+                    drawCircle(color = Color.White, radius = 7.dp.toPx(), center = pt)
+                    drawCircle(color = MapZoneEmerald, radius = 4.5.dp.toPx(), center = pt)
                 }
                 PlayBoundaryMode.CIRCLE -> {
                     val centerPt = toScreen(center)
                     val radPx = metersToPx(radiusMeters)
                     drawCircle(
-                        color = RunnerEmerald.copy(alpha = 0.16f),
+                        color = MapZoneEmerald.copy(alpha = 0.12f),
                         radius = radPx,
                         center = centerPt,
                         style = Fill
                     )
                     drawCircle(
-                        color = ObsidianBg.copy(alpha = 0.42f),
+                        color = Color.White.copy(alpha = 0.78f),
                         radius = radPx,
                         center = centerPt,
-                        style = Stroke(width = 4.8.dp.toPx())
+                        style = Stroke(width = 5.5.dp.toPx())
                     )
                     drawCircle(
-                        color = RunnerEmerald,
+                        color = MapZoneEmerald,
                         radius = radPx,
                         center = centerPt,
-                        style = Stroke(width = 2.6.dp.toPx())
+                        style = Stroke(width = 3.dp.toPx())
                     )
-                    drawCircle(color = ObsidianBg, radius = 7.dp.toPx(), center = centerPt)
-                    drawCircle(color = RunnerEmerald, radius = 4.5.dp.toPx(), center = centerPt)
+                    drawCircle(color = Color.White, radius = 7.5.dp.toPx(), center = centerPt)
+                    drawCircle(color = MapZoneEmerald, radius = 5.dp.toPx(), center = centerPt)
                 }
                 PlayBoundaryMode.POLYGON -> {
                     if (polygonVertices.size >= 3) {
@@ -958,31 +980,31 @@ fun PlayBoundaryEditorMap(
                             if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
                         }
                         path.close()
-                        drawPath(path = path, color = RunnerEmerald.copy(alpha = 0.18f), style = Fill)
-                        drawPath(path = path, color = ObsidianBg.copy(alpha = 0.42f), style = Stroke(width = 4.8.dp.toPx()))
-                        drawPath(path = path, color = RunnerEmerald, style = Stroke(width = 2.6.dp.toPx()))
+                        drawPath(path = path, color = MapZoneEmerald.copy(alpha = 0.14f), style = Fill)
+                        drawPath(path = path, color = Color.White.copy(alpha = 0.78f), style = Stroke(width = 5.5.dp.toPx()))
+                        drawPath(path = path, color = MapZoneEmerald, style = Stroke(width = 3.dp.toPx()))
                     } else if (polygonVertices.size == 2) {
                         drawLine(
-                            color = ObsidianBg.copy(alpha = 0.42f),
+                            color = Color.White.copy(alpha = 0.78f),
                             start = toScreen(polygonVertices[0]),
                             end = toScreen(polygonVertices[1]),
-                            strokeWidth = 4.8.dp.toPx(),
+                            strokeWidth = 5.5.dp.toPx(),
                             cap = StrokeCap.Round
                         )
                         drawLine(
-                            color = RunnerEmerald,
+                            color = MapZoneEmerald,
                             start = toScreen(polygonVertices[0]),
                             end = toScreen(polygonVertices[1]),
-                            strokeWidth = 2.6.dp.toPx(),
+                            strokeWidth = 3.dp.toPx(),
                             cap = StrokeCap.Round
                         )
                     }
                     polygonVertices.forEachIndexed { idx, v ->
                         val pt = toScreen(v)
-                        drawCircle(color = ObsidianBg, radius = 8.dp.toPx(), center = pt)
+                        drawCircle(color = Color.White, radius = 8.5.dp.toPx(), center = pt)
                         drawCircle(
-                            color = if (idx == 0) TacticalAmber else RunnerEmerald,
-                            radius = 5.5.dp.toPx(),
+                            color = if (idx == 0) MapStormAmber else MapZoneEmerald,
+                            radius = 5.8.dp.toPx(),
                             center = pt
                         )
                     }
@@ -1047,8 +1069,8 @@ private fun DrawScope.drawBaseMap(
     tileManager: OsmTileManager,
     osmTilesEnabled: Boolean
 ) {
-    // Choisit le niveau de tuile le plus fin (jusqu'au zoom 20) pour éviter tout étirement flou
-    val tileZ = floor(zoom + 0.70).toInt().coerceIn(2, 20)
+    // Niveau de tuile optimal pour des tuiles HD @2x (512x512) à densité quasi 1:1
+    val tileZ = floor(zoom + 0.20).toInt().coerceIn(2, 19)
     val scaleFactor = 2.0.pow(zoom - tileZ)
     val tileDrawSize = tileBasePx * scaleFactor
     val (worldX, worldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom, tileBasePx)
@@ -1110,6 +1132,7 @@ private fun DrawScope.drawBaseMap(
                     srcSize = lookup.srcSize,
                     dstOffset = IntOffset(x0, y0),
                     dstSize = IntSize(dw, dh),
+                    colorFilter = LowContrastOsmColorFilter,
                     filterQuality = FilterQuality.High
                 )
             }
