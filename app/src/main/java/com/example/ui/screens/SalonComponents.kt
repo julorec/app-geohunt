@@ -640,6 +640,7 @@ internal fun SalonCodePillButton(
         shape = RoundedCornerShape(14.dp),
         modifier = modifier
             .defaultMinSize(minHeight = 52.dp)
+            .border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp))
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
     ) {
@@ -650,7 +651,7 @@ internal fun SalonCodePillButton(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
-            Icon(icon, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(20.dp))
+            Icon(icon, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(6.dp))
             Text(
                 text = label,

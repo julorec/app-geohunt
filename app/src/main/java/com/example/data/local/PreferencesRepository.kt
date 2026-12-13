@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.ui.theme.OledThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -46,7 +47,8 @@ data class PlayerPreferences(
     val isCallsignCustomized: Boolean = false,
     val avatarData: String? = null,
     val hapticsEnabled: Boolean = true,
-    val osmTilesEnabled: Boolean = true
+    val osmTilesEnabled: Boolean = true,
+    val oledThemeMode: OledThemeMode = OledThemeMode.AUTO
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -58,6 +60,7 @@ class PreferencesRepository(private val context: Context) {
         val AVATAR_DATA = stringPreferencesKey("avatar_data")
         val HAPTICS = booleanPreferencesKey("haptics_enabled")
         val OSM_TILES = booleanPreferencesKey("osm_tiles_enabled")
+        val OLED_THEME_MODE = stringPreferencesKey("oled_theme_mode")
     }
 
     val preferences: Flow<PlayerPreferences> = context.dataStore.data.map { prefs ->
@@ -68,7 +71,8 @@ class PreferencesRepository(private val context: Context) {
             isCallsignCustomized = prefs[Keys.CALLSIGN_CUSTOMIZED] ?: false,
             avatarData = rawAvatar?.takeIf { it.isNotBlank() },
             hapticsEnabled = prefs[Keys.HAPTICS] ?: true,
-            osmTilesEnabled = prefs[Keys.OSM_TILES] ?: true
+            osmTilesEnabled = prefs[Keys.OSM_TILES] ?: true,
+            oledThemeMode = OledThemeMode.fromStorage(prefs[Keys.OLED_THEME_MODE])
         )
     }
 
@@ -136,5 +140,9 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setOsmTilesEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.OSM_TILES] = enabled }
+    }
+
+    suspend fun setOledThemeMode(mode: OledThemeMode) {
+        context.dataStore.edit { it[Keys.OLED_THEME_MODE] = mode.storageValue }
     }
 }

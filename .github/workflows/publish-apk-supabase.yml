@@ -1,6 +1,10 @@
 name: Build & Publish APK to Supabase
 
 on:
+  push:
+    branches:
+      - main
+      - master
   workflow_dispatch:
     inputs:
       version_code:
@@ -335,11 +339,22 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
           STORAGE_PATH: ${{ steps.version.outputs.storage_path }}
           RELEASE_ISO: ${{ steps.version.outputs.release_iso }}
-          RELEASE_NOTES: ${{ inputs.release_notes }}
+          INPUT_RELEASE_NOTES: ${{ inputs.release_notes }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           AUTH_ARGS=(-H "apikey: ${CLEAN_SUPABASE_SERVICE_KEY}")
           if [ "$AUTH_MODE" = "jwt" ]; then
             AUTH_ARGS+=(-H "Authorization: Bearer ${CLEAN_SUPABASE_SERVICE_KEY}")
+          fi
+
+          RELEASE_NOTES=$(printf '%s' "$INPUT_RELEASE_NOTES" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+          if [ -z "$RELEASE_NOTES" ]; then
+            COMMIT_SUBJECT=$(printf '%s' "$COMMIT_MESSAGE" | head -n 1 | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            if [ -n "$COMMIT_SUBJECT" ]; then
+              RELEASE_NOTES="$COMMIT_SUBJECT"
+            else
+              RELEASE_NOTES="Nouvelle version disponible avec améliorations et correctifs."
+            fi
           fi
 
           PAYLOAD=$(jq -n \

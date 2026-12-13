@@ -27,13 +27,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
@@ -75,9 +76,12 @@ import com.example.data.remote.ServerSyncState
 import com.example.ui.components.PlayerAvatarCircle
 import com.example.ui.theme.ElevatedSlate
 import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.OledThemeMode
 import com.example.ui.theme.RadarSlate
 import com.example.ui.theme.RunnerEmerald
 import com.example.ui.theme.RunnerEmeraldContainer
+import com.example.ui.theme.StormViolet
+import com.example.ui.theme.StormVioletContainer
 import com.example.ui.theme.SurfaceBorder
 import com.example.ui.theme.TacticalAmber
 import com.example.ui.theme.TacticalAmberContainer
@@ -97,6 +101,8 @@ fun ProfileScreen(
     onResetProfilePhoto: () -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleOsmTiles: (Boolean) -> Unit,
+    deviceSupportsOled: Boolean = false,
+    onSelectOledThemeMode: (OledThemeMode) -> Unit = {},
     onRefreshServerSync: () -> Unit,
     onOpenLeaderboard: () -> Unit,
     appUpdateStatus: AppUpdateStatus = AppUpdateStatus.UpToDate,
@@ -429,6 +435,73 @@ fun ProfileScreen(
                             checked = preferences.osmTilesEnabled,
                             onCheckedChange = onToggleOsmTiles
                         )
+                        HorizontalDivider(color = SurfaceBorder)
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                ProfileIconBadge(
+                                    icon = Icons.Default.Contrast,
+                                    tint = StormViolet,
+                                    bg = StormVioletContainer
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = "Affichage OLED (Noir pur)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = if (deviceSupportsOled) {
+                                            "Écran OLED/HDR détecté · actif par défaut"
+                                        } else {
+                                            "Écran standard détecté · forçable manuellement"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OledThemeMode.entries.forEach { mode ->
+                                    val selected = preferences.oledThemeMode == mode
+                                    val pillShape = RoundedCornerShape(12.dp)
+                                    Surface(
+                                        color = if (selected) RunnerEmeraldContainer else ElevatedSlate,
+                                        shape = pillShape,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .border(
+                                                width = if (selected) 1.5.dp else 1.dp,
+                                                color = if (selected) RunnerEmerald else SurfaceBorder,
+                                                shape = pillShape
+                                            )
+                                            .clip(pillShape)
+                                            .clickable { onSelectOledThemeMode(mode) }
+                                            .testTag("oled_mode_${mode.storageValue}")
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = mode.labelFr,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (selected) RunnerEmerald else TextPrimary,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -461,7 +534,7 @@ fun ProfileScreen(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 ProfileIconBadge(
-                                    icon = Icons.Default.MenuBook,
+                                    icon = Icons.AutoMirrored.Filled.MenuBook,
                                     tint = RunnerEmerald,
                                     bg = RunnerEmeraldContainer
                                 )

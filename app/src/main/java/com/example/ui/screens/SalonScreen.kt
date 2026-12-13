@@ -415,6 +415,7 @@ fun SalonScreen(
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 48.dp)
+                                        .border(1.dp, SurfaceBorder, RoundedCornerShape(12.dp))
                                         .clip(RoundedCornerShape(12.dp))
                                         .clickable(onClick = onShuffleRoles)
                                         .testTag("salon_shuffle_roles_button")
@@ -688,6 +689,11 @@ private fun SalonSegmentTab(
         shape = RoundedCornerShape(12.dp),
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
+            .border(
+                width = 1.dp,
+                color = if (selected) RunnerEmerald.copy(alpha = 0.45f) else Color.Transparent,
+                shape = RoundedCornerShape(12.dp)
+            )
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
     ) {

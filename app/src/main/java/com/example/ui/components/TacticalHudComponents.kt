@@ -129,7 +129,9 @@ fun TopTacticalHud(
                     Surface(
                         color = ElevatedSlate,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.testTag("hud_next_ping_badge")
+                        modifier = Modifier
+                            .border(1.dp, SurfaceBorder, RoundedCornerShape(12.dp))
+                            .testTag("hud_next_ping_badge")
                     ) {
                         Text(
                             text = "Ping ${state.nextPingInSeconds}s",
@@ -144,7 +146,8 @@ fun TopTacticalHud(
                 } else if (state.phase == MatchPhase.PREPARATION) {
                     Surface(
                         color = ElevatedSlate,
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.border(1.dp, SurfaceBorder, RoundedCornerShape(12.dp))
                     ) {
                         Text(
                             text = "Avance fuyards",
@@ -162,9 +165,12 @@ fun TopTacticalHud(
                     onClick = onQuit,
                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                         containerColor = ElevatedSlate,
-                        contentColor = TextSecondary
+                        contentColor = TextPrimary
                     ),
-                    modifier = Modifier.size(48.dp).testTag("quit_match_button")
+                    modifier = Modifier
+                        .size(48.dp)
+                        .border(1.dp, SurfaceBorder, CircleShape)
+                        .testTag("quit_match_button")
                 ) {
                     Icon(
                         Icons.AutoMirrored.Filled.ExitToApp,

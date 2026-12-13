@@ -387,7 +387,7 @@ private fun HostMatchHeroCard(
 ) {
     val accent = if (enabled) RunnerEmerald else TextMuted
     val container = if (enabled) RunnerEmeraldContainer else RadarSlate
-    val borderColor = if (enabled) RunnerEmerald.copy(alpha = 0.22f) else SurfaceBorder
+    val borderColor = if (enabled) RunnerEmerald.copy(alpha = 0.42f) else SurfaceBorder
     val shape = RoundedCornerShape(18.dp)
 
     Surface(

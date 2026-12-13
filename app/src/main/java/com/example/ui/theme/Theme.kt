@@ -5,36 +5,65 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.dp
+
+val LocalIsOledTheme = staticCompositionLocalOf { false }
 
 private val ManhuntDarkColorScheme = darkColorScheme(
     primary = RunnerEmerald,
-    onPrimary = ObsidianBg,
-    primaryContainer = RunnerEmeraldContainer,
+    onPrimary = StandardObsidianBg,
+    primaryContainer = StandardRunnerEmeraldContainer,
     onPrimaryContainer = RunnerEmerald,
     secondary = TelemetryCyan,
-    onSecondary = ObsidianBg,
-    secondaryContainer = TelemetryCyanContainer,
+    onSecondary = StandardObsidianBg,
+    secondaryContainer = StandardTelemetryCyanContainer,
     onSecondaryContainer = TelemetryCyan,
     tertiary = TacticalAmber,
-    onTertiary = ObsidianBg,
-    tertiaryContainer = TacticalAmberContainer,
+    onTertiary = StandardObsidianBg,
+    tertiaryContainer = StandardTacticalAmberContainer,
     onTertiaryContainer = TacticalAmber,
     error = HunterCrimson,
     onError = TextPrimary,
-    errorContainer = HunterCrimsonContainer,
+    errorContainer = StandardHunterCrimsonContainer,
     onErrorContainer = HunterCrimson,
-    background = ObsidianBg,
+    background = StandardObsidianBg,
     onBackground = TextPrimary,
-    surface = RadarSlate,
+    surface = StandardRadarSlate,
     onSurface = TextPrimary,
-    surfaceVariant = ElevatedSlate,
+    surfaceVariant = StandardElevatedSlate,
     onSurfaceVariant = TextSecondary,
-    outline = SurfaceBorder,
-    outlineVariant = ColorBorderMuted
+    outline = StandardSurfaceBorder,
+    outlineVariant = StandardSurfaceBorder.copy(alpha = 0.55f)
 )
 
-private val ColorBorderMuted get() = SurfaceBorder.copy(alpha = 0.5f)
+private val ManhuntOledColorScheme = darkColorScheme(
+    primary = RunnerEmerald,
+    onPrimary = OledObsidianBg,
+    primaryContainer = OledRunnerEmeraldContainer,
+    onPrimaryContainer = RunnerEmerald,
+    secondary = TelemetryCyan,
+    onSecondary = OledObsidianBg,
+    secondaryContainer = OledTelemetryCyanContainer,
+    onSecondaryContainer = TelemetryCyan,
+    tertiary = TacticalAmber,
+    onTertiary = OledObsidianBg,
+    tertiaryContainer = OledTacticalAmberContainer,
+    onTertiaryContainer = TacticalAmber,
+    error = HunterCrimson,
+    onError = TextPrimary,
+    errorContainer = OledHunterCrimsonContainer,
+    onErrorContainer = HunterCrimson,
+    background = OledObsidianBg,
+    onBackground = TextPrimary,
+    surface = OledRadarSlate,
+    onSurface = TextPrimary,
+    surfaceVariant = OledElevatedSlate,
+    onSurfaceVariant = TextSecondary,
+    outline = OledSurfaceBorder,
+    outlineVariant = OledSurfaceBorder.copy(alpha = 0.72f)
+)
 
 val ManhuntShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
@@ -46,12 +75,17 @@ val ManhuntShapes = Shapes(
 
 @Composable
 fun ManhuntTheme(
+    isOled: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = ManhuntDarkColorScheme,
-        typography = ManhuntTypography,
-        shapes = ManhuntShapes,
-        content = content
-    )
+    ThemePaletteState.isOledActive = isOled
+    val colorScheme = if (isOled) ManhuntOledColorScheme else ManhuntDarkColorScheme
+    CompositionLocalProvider(LocalIsOledTheme provides isOled) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = ManhuntTypography,
+            shapes = ManhuntShapes,
+            content = content
+        )
+    }
 }

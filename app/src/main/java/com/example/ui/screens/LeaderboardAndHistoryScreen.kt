@@ -164,6 +164,11 @@ private fun RankingSegmentPill(
         shape = RoundedCornerShape(12.dp),
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
+            .border(
+                width = 1.dp,
+                color = if (selected) RunnerEmerald.copy(alpha = 0.45f) else Color.Transparent,
+                shape = RoundedCornerShape(12.dp)
+            )
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
     ) {

@@ -63,7 +63,9 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -94,6 +96,7 @@ import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SalonScreen
 import com.example.ui.theme.ManhuntTheme
 import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.OledDisplaySupport
 import com.example.ui.theme.RadarSlate
 import com.example.ui.theme.RunnerEmerald
 import com.example.ui.theme.RunnerEmeraldContainer
@@ -132,8 +135,23 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
         setContent {
-            ManhuntTheme {
-                ManhuntApp()
+            val viewModel: ManhuntViewModel = viewModel()
+            val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+            val deviceSupportsOled = remember { OledDisplaySupport.isOledSupported(this@MainActivity) }
+            val isOledEnabled = OledDisplaySupport.resolveOledEnabled(
+                mode = preferences.oledThemeMode,
+                deviceSupportsOled = deviceSupportsOled
+            )
+            SideEffect {
+                window.decorView.setBackgroundColor(
+                    if (isOledEnabled) AndroidColor.BLACK else 0xFF121314.toInt()
+                )
+            }
+            ManhuntTheme(isOled = isOledEnabled) {
+                ManhuntApp(
+                    viewModel = viewModel,
+                    deviceSupportsOled = deviceSupportsOled
+                )
             }
         }
     }
@@ -141,7 +159,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun ManhuntApp(
-    viewModel: ManhuntViewModel = viewModel()
+    viewModel: ManhuntViewModel = viewModel(),
+    deviceSupportsOled: Boolean = false
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -299,7 +318,7 @@ fun ManhuntApp(
             bottomBar = {
                 if (!useRail && showNavChrome) {
                     Column {
-                        HorizontalDivider(thickness = 1.dp, color = SurfaceBorder.copy(alpha = 0.7f))
+                        HorizontalDivider(thickness = 1.dp, color = SurfaceBorder.copy(alpha = 0.85f))
                         NavigationBar(
                             containerColor = RadarSlate,
                             tonalElevation = 0.dp
@@ -454,6 +473,8 @@ fun ManhuntApp(
                                 onResetProfilePhoto = viewModel::resetProfilePhotoToDefault,
                                 onToggleHaptics = viewModel::updateHaptics,
                                 onToggleOsmTiles = viewModel::updateOsmTiles,
+                                deviceSupportsOled = deviceSupportsOled,
+                                onSelectOledThemeMode = viewModel::updateOledThemeMode,
                                 onRefreshServerSync = viewModel::refreshServerSync,
                                 onOpenLeaderboard = { navigateToTab(ROUTE_RANKING) },
                                 appUpdateStatus = appUpdateStatus,

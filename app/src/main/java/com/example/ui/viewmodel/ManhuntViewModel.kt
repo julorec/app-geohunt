@@ -33,6 +33,7 @@ import com.example.domain.PlayerRole
 import com.example.domain.RemoteAgentSync
 import com.example.domain.SavedPlayZone
 import com.example.domain.StormShrinkMode
+import com.example.ui.theme.OledThemeMode
 import com.example.domain.defaultLobbyRoster
 import com.example.hardware.CompassTracker
 import com.example.hardware.GpsReading
@@ -1523,6 +1524,10 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
 
     fun updateOsmTiles(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) { repository.updateOsmTiles(enabled) }
+    }
+
+    fun updateOledThemeMode(mode: OledThemeMode) {
+        viewModelScope.launch(Dispatchers.IO) { repository.updateOledThemeMode(mode) }
     }
 
     fun clearHistory() {

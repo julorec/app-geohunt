@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import com.example.domain.SavedPlayZone
+import com.example.ui.theme.OledThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -110,4 +111,6 @@ class ManhuntRepository(
     suspend fun updateHaptics(enabled: Boolean) = prefsRepo.setHapticsEnabled(enabled)
 
     suspend fun updateOsmTiles(enabled: Boolean) = prefsRepo.setOsmTilesEnabled(enabled)
+
+    suspend fun updateOledThemeMode(mode: OledThemeMode) = prefsRepo.setOledThemeMode(mode)
 }
