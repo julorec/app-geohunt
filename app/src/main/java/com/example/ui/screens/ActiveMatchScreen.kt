@@ -61,10 +61,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.GeoUtils
+import kotlinx.coroutines.flow.StateFlow
 import com.example.domain.LiveMatchState
 import com.example.domain.MatchOutcome
 import com.example.domain.MatchPhase
+import com.example.domain.PlayBoundaryMode
 import com.example.domain.PlayerRole
 import com.example.hardware.GpsReading
 import com.example.hardware.OsmTileManager
@@ -75,6 +78,7 @@ import com.example.ui.components.TopTacticalHud
 import com.example.ui.theme.ElevatedSlate
 import com.example.ui.theme.HunterCrimson
 import com.example.ui.theme.HunterCrimsonContainer
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.RadarSlate
 import com.example.ui.theme.RunnerEmerald
@@ -91,7 +95,7 @@ fun ActiveMatchScreen(
     state: LiveMatchState,
     tileManager: OsmTileManager,
     osmTilesEnabled: Boolean,
-    compassHeadingDeg: Double,
+    compassHeadingFlow: StateFlow<Double>,
     liveGps: GpsReading?,
     onSubmitCaptureCode: (String, (String?) -> Unit) -> Unit,
     onAbortMatch: () -> Unit,
@@ -123,7 +127,8 @@ fun ActiveMatchScreen(
                 remainingSeconds = state.headStartRemainingSeconds,
                 onQuit = { showQuitScreen = true }
             )
-        } else {
+        } else if (state.phase != MatchPhase.FINISHED) {
+            val compassHeadingDeg by compassHeadingFlow.collectAsStateWithLifecycle()
             TacticalMatchMap(
                 matchState = state,
                 tileManager = tileManager,
@@ -133,13 +138,54 @@ fun ActiveMatchScreen(
                 modifier = Modifier.fillMaxSize()
             )
 
+            val (outOfZoneDistMeters, returnBearingRelDeg) = remember(
+                human?.position,
+                human?.outOfZone,
+                human?.role,
+                state.config.boundaryMode,
+                state.config.center,
+                state.currentZoneRadiusMeters,
+                state.config.boundaryPolygon,
+                compassHeadingDeg
+            ) {
+                if (human != null && human.role == PlayerRole.RUNNER && !human.captured && human.outOfZone) {
+                    when (state.config.boundaryMode) {
+                        PlayBoundaryMode.CIRCLE -> {
+                            val distFromCenter = GeoUtils.distanceMeters(human.position, state.config.center)
+                            val outside = (distFromCenter - state.currentZoneRadiusMeters).coerceAtLeast(0.0)
+                            val bearingToZone = GeoUtils.bearingDegrees(human.position, state.config.center)
+                            val rel = (((bearingToZone - compassHeadingDeg) % 360.0) + 360.0) % 360.0
+                            outside to rel.toFloat()
+                        }
+                        PlayBoundaryMode.POLYGON -> {
+                            val poly = state.config.boundaryPolygon
+                            if (poly.size >= 3) {
+                                val outside = GeoUtils.distanceToPolygonBoundaryMeters(human.position, poly)
+                                    .takeIf { it.isFinite() } ?: 0.0
+                                val centroid = GeoUtils.polygonCentroid(poly)
+                                val bearingToZone = GeoUtils.bearingDegrees(human.position, centroid)
+                                val rel = (((bearingToZone - compassHeadingDeg) % 360.0) + 360.0) % 360.0
+                                outside to rel.toFloat()
+                            } else {
+                                null to null
+                            }
+                        }
+                        PlayBoundaryMode.NONE -> null to null
+                    }
+                } else {
+                    null to null
+                }
+            }
+
             TopTacticalHud(
                 state = state,
                 onQuit = { showQuitScreen = true },
+                outOfZoneDistanceMeters = outOfZoneDistMeters,
+                returnBearingRelativeDeg = returnBearingRelDeg,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
             )
 
             ProximityRadarBanner(
@@ -318,8 +364,9 @@ private fun CaptureCodeFullScreen(
                             )
                         },
                         textStyle = MaterialTheme.typography.headlineMedium.copy(
+                            fontFamily = MonoFontFamily,
                             fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 8.sp,
+                            letterSpacing = 10.sp,
                             textAlign = TextAlign.Center,
                             color = TextPrimary
                         ),
@@ -329,6 +376,37 @@ private fun CaptureCodeFullScreen(
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth().testTag("capture_code_input")
                     )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        repeat(4) { idx ->
+                            val digit = codeInput.getOrNull(idx)?.toString() ?: "•"
+                            val filled = idx < codeInput.length
+                            Surface(
+                                color = ElevatedSlate,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .border(
+                                        width = 1.5.dp,
+                                        color = if (filled) HunterCrimson else SurfaceBorder,
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                            ) {
+                                Text(
+                                    text = digit,
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (filled) TextPrimary else TextMuted,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 10.dp)
+                                )
+                            }
+                        }
+                    }
 
                     if (errorMessage != null) {
                         Surface(
@@ -478,6 +556,7 @@ private fun RunnerSecretCodeFullScreen(
                     ) {
                         Text(
                             text = spacedCode,
+                            fontFamily = MonoFontFamily,
                             fontSize = 54.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = RunnerEmerald,
@@ -714,6 +793,7 @@ private fun HunterHeadStartOverlay(
                         } else {
                             "${remainingSeconds}s"
                         },
+                        fontFamily = MonoFontFamily,
                         fontSize = 68.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = TextPrimary,

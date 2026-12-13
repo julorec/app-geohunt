@@ -1,10 +1,13 @@
 package com.example.ui.components
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.net.Uri
 import android.os.Build
-import android.provider.MediaStore
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -39,6 +42,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -54,6 +58,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,7 +84,11 @@ import com.example.ui.theme.TacticalAmber
 import com.example.ui.theme.TacticalAmberContainer
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
 fun JoinViaQrFullScreen(
@@ -117,34 +127,69 @@ fun JoinViaQrFullScreen(
         }
     }
 
+    var cameraPermissionDeniedOnce by remember { mutableStateOf(false) }
+
     val cameraPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasCameraPermission = granted
+        if (!granted) cameraPermissionDeniedOnce = true
     }
+
+    val scope = rememberCoroutineScope()
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            try {
-                val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    val src = ImageDecoder.createSource(context.contentResolver, uri)
-                    ImageDecoder.decodeBitmap(src) { decoder, _, _ ->
-                        decoder.isMutableRequired = true
-                    }
-                } else {
-                    @Suppress("DEPRECATION")
-                    MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+            errorMsg = null
+            scope.launch {
+                val decoded = withContext(Dispatchers.Default) {
+                    runCatching {
+                        val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            val src = ImageDecoder.createSource(context.contentResolver, uri)
+                            ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+                                val maxSide = maxOf(info.size.width, info.size.height)
+                                if (maxSide > 1280) {
+                                    val scale = 1280f / maxSide.toFloat()
+                                    decoder.setTargetSize(
+                                        (info.size.width * scale).toInt().coerceAtLeast(1),
+                                        (info.size.height * scale).toInt().coerceAtLeast(1)
+                                    )
+                                }
+                                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                                decoder.isMutableRequired = true
+                            }
+                        } else {
+                            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            context.contentResolver.openInputStream(uri)?.use {
+                                BitmapFactory.decodeStream(it, null, bounds)
+                            }
+                            var sample = 1
+                            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1280) {
+                                sample *= 2
+                            }
+                            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                            context.contentResolver.openInputStream(uri)?.use {
+                                BitmapFactory.decodeStream(it, null, decodeOpts)
+                            }
+                        }
+                        if (bmp != null) {
+                            try {
+                                QrCodeUtils.decodeFromBitmap(bmp)
+                            } finally {
+                                bmp.recycle()
+                            }
+                        } else {
+                            null
+                        }
+                    }.getOrNull()
                 }
-                val decoded = QrCodeUtils.decodeFromBitmap(bmp)
                 if (decoded != null) {
                     submitCode(decoded)
                 } else {
                     errorMsg = "Aucun QR code valide détecté dans cette image."
                 }
-            } catch (_: Exception) {
-                errorMsg = "Impossible de lire l'image sélectionnée."
             }
         }
     }
@@ -167,7 +212,7 @@ fun JoinViaQrFullScreen(
             IconButton(
                 onClick = onBack,
                 enabled = !isJoining,
-                modifier = Modifier.testTag("join_back_button")
+                modifier = Modifier.size(48.dp).testTag("join_back_button")
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -207,7 +252,7 @@ fun JoinViaQrFullScreen(
                 .fillMaxWidth()
                 .widthIn(max = 620.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Camera QR Scanner Box
@@ -268,6 +313,27 @@ fun JoinViaQrFullScreen(
                                 .testTag("grant_camera_qr_button")
                         ) {
                             Text("Activer la caméra", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        }
+                        if (cameraPermissionDeniedOnce) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(
+                                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                Uri.fromParts("package", context.packageName, null)
+                                            )
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(16.dp), tint = TextSecondary)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Paramètres de l'app", color = TextSecondary, maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }
@@ -375,13 +441,24 @@ private fun CameraQrPreview(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val previewView = remember { PreviewView(context) }
-    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val latestOnQrDetected by rememberUpdatedState(onQrDetected)
 
     DisposableEffect(lifecycleOwner) {
+        val analysisExecutor = Executors.newSingleThreadExecutor()
+        val isDisposed = AtomicBoolean(false)
+        val hasDetected = AtomicBoolean(false)
+        var boundProvider: ProcessCameraProvider? = null
+
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         val listener = Runnable {
+            if (isDisposed.get()) return@Runnable
             try {
                 val cameraProvider = cameraProviderFuture.get()
+                if (isDisposed.get()) {
+                    cameraProvider.unbindAll()
+                    return@Runnable
+                }
+                boundProvider = cameraProvider
                 val preview = Preview.Builder().build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
@@ -390,10 +467,18 @@ private fun CameraQrPreview(
                     .build()
                     .also { analyzer ->
                         analyzer.setAnalyzer(analysisExecutor) { imageProxy ->
-                            val result = QrCodeUtils.decodeFromImageProxy(imageProxy)
-                            imageProxy.close()
-                            if (result != null) {
-                                previewView.post { onQrDetected(result) }
+                            try {
+                                if (isDisposed.get() || hasDetected.get()) return@setAnalyzer
+                                val result = QrCodeUtils.decodeFromImageProxy(imageProxy)
+                                if (result != null && hasDetected.compareAndSet(false, true)) {
+                                    previewView.post {
+                                        if (!isDisposed.get()) {
+                                            latestOnQrDetected(result)
+                                        }
+                                    }
+                                }
+                            } finally {
+                                imageProxy.close()
                             }
                         }
                     }
@@ -411,11 +496,12 @@ private fun CameraQrPreview(
         cameraProviderFuture.addListener(listener, ContextCompat.getMainExecutor(context))
 
         onDispose {
-            try {
-                cameraProviderFuture.get().unbindAll()
-            } catch (_: Exception) {
+            isDisposed.set(true)
+            runCatching { boundProvider?.unbindAll() }
+            if (boundProvider == null && cameraProviderFuture.isDone) {
+                runCatching { cameraProviderFuture.get().unbindAll() }
             }
-            analysisExecutor.shutdown()
+            analysisExecutor.shutdownNow()
         }
     }
 

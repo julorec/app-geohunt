@@ -32,4 +32,9 @@
     <string name="notif_out_of_zone_title">Hors zone ! Position révélée</string>
     <string name="notif_out_of_zone_short">Vous êtes visible par tous les chasseurs. Revenez dans la zone !</string>
     <string name="notif_out_of_zone_long">Vous êtes sorti de la zone de jeu : vous êtes maintenant visible en temps réel par tous les chasseurs. Revenez vite dans la zone !</string>
+    <string name="map_theme_auto_day">Auto · Jour</string>
+    <string name="map_theme_auto_night">Auto · Nuit</string>
+    <string name="map_theme_day">Jour</string>
+    <string name="map_theme_night">Nuit</string>
+    <string name="map_theme_toggle_desc">Changer le thème jour ou nuit de la carte</string>
 </resources>

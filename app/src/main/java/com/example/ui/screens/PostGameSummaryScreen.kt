@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateIntAsState
@@ -102,6 +103,8 @@ fun PostGameSummaryScreen(
     onReturnToSalon: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    BackHandler(onBack = onExitToHome)
+
     val humanRole = state.humanAgent?.role ?: state.config.playerRole
     val humanTeamRole = if (state.humanWasLastRunnerCaptured) PlayerRole.RUNNER else humanRole
     val won = state.didHumanWin

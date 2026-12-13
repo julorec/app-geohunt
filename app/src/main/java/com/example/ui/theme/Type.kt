@@ -9,10 +9,10 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 
 val DisplayFontFamily = FontFamily(
-    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans, FontWeight.Bold),
-    Font(R.font.plus_jakarta_sans, FontWeight.ExtraBold)
+    Font(R.font.chakra_petch, FontWeight.Normal),
+    Font(R.font.chakra_petch, FontWeight.SemiBold),
+    Font(R.font.chakra_petch, FontWeight.Bold),
+    Font(R.font.chakra_petch, FontWeight.ExtraBold)
 )
 
 val BodyFontFamily = FontFamily(

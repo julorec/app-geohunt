@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,8 +28,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
@@ -80,6 +85,7 @@ import com.example.ui.theme.TelemetryCyan
 import com.example.ui.theme.TelemetryCyanContainer
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
 
 @Composable
 fun ProfileScreen(
@@ -100,8 +106,17 @@ fun ProfileScreen(
     modifier: Modifier = Modifier
 ) {
     var callsignDraft by remember { mutableStateOf(preferences.callsign) }
+    var callsignSavedFeedback by remember { mutableStateOf(false) }
+    var rulesExpanded by remember { mutableStateOf(false) }
+
     LaunchedEffect(preferences.callsign) {
         callsignDraft = preferences.callsign
+    }
+    LaunchedEffect(callsignSavedFeedback) {
+        if (callsignSavedFeedback) {
+            delay(2_200L)
+            callsignSavedFeedback = false
+        }
     }
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -127,8 +142,8 @@ fun ProfileScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 620.dp),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -298,6 +313,8 @@ fun ProfileScreen(
                             )
                             Text("Pseudo en partie", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                         }
+                        val trimmedDraft = callsignDraft.trim()
+                        val canSaveCallsign = trimmedDraft.isNotEmpty() && trimmedDraft != preferences.callsign
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -305,23 +322,46 @@ fun ProfileScreen(
                         ) {
                             OutlinedTextField(
                                 value = callsignDraft,
-                                onValueChange = { callsignDraft = it.take(20) },
+                                onValueChange = {
+                                    callsignDraft = it.take(20)
+                                    callsignSavedFeedback = false
+                                },
                                 label = { Text("Nom de joueur") },
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f).testTag("callsign_input")
                             )
                             Button(
-                                onClick = { onSaveCallsign(callsignDraft) },
-                                colors = ButtonDefaults.buttonColors(containerColor = RunnerEmerald, contentColor = ObsidianBg),
+                                onClick = {
+                                    onSaveCallsign(trimmedDraft)
+                                    callsignSavedFeedback = true
+                                },
+                                enabled = canSaveCallsign,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = RunnerEmerald,
+                                    contentColor = ObsidianBg,
+                                    disabledContainerColor = ElevatedSlate,
+                                    disabledContentColor = TextSecondary
+                                ),
                                 shape = RoundedCornerShape(14.dp),
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                                 modifier = Modifier
                                     .defaultMinSize(minWidth = 54.dp, minHeight = 54.dp)
                                     .testTag("save_callsign_button")
                             ) {
-                                Icon(Icons.Default.Save, contentDescription = "Sauvegarder")
+                                Icon(
+                                    imageVector = if (callsignSavedFeedback) Icons.Default.Check else Icons.Default.Save,
+                                    contentDescription = "Sauvegarder"
+                                )
                             }
+                        }
+                        if (callsignSavedFeedback) {
+                            Text(
+                                text = "Pseudo enregistré",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = RunnerEmerald,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                         val connected = serverSyncState == ServerSyncState.CONNECTED
                         Surface(
@@ -393,46 +433,85 @@ fun ProfileScreen(
                 }
             }
 
-            // Rules card
+            // Collapsible Rules accordion card
             item {
-                Text(
-                    text = "Règles du jeu",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = TextSecondary,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
-                Spacer(Modifier.height(8.dp))
+                val rulesShape = RoundedCornerShape(20.dp)
                 Surface(
                     color = RadarSlate,
-                    shape = RoundedCornerShape(20.dp),
+                    shape = rulesShape,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, SurfaceBorder, RoundedCornerShape(20.dp))
+                        .border(1.dp, SurfaceBorder, rulesShape)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        ManualItem(
-                            number = "1",
-                            title = "Salon en ligne & vrais joueurs",
-                            body = "L'hôte crée un salon en ligne, partage le QR code ou code, puis attribue le rôle Chasseur ou Fuyard à chaque joueur avant de lancer."
-                        )
-                        HorizontalDivider(color = SurfaceBorder)
-                        ManualItem(
-                            number = "2",
-                            title = "Carte des fuyards (actualisation 30s)",
-                            body = "La position des fuyards reste affichée de manière fixe avec leur photo et pseudo jusqu'à l'actualisation suivante (30s par défaut). Le GPS et le serveur sont obligatoires."
-                        )
-                        HorizontalDivider(color = SurfaceBorder)
-                        ManualItem(
-                            number = "3",
-                            title = "Capture à tout moment par code",
-                            body = "Sans détection de proximité : appuyez sur Attraper à n'importe quel moment et saisissez le code secret à 4 chiffres du fuyard."
-                        )
-                        HorizontalDivider(color = SurfaceBorder)
-                        ManualItem(
-                            number = "4",
-                            title = "Limite de jeu (Zone)",
-                            body = "Jouez sans zone (libre) ou définissez un Rond ou un Polygone sur la carte. Sortir d'une zone définie révèle immédiatement votre position aux chasseurs."
-                        )
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 56.dp)
+                                .clip(rulesShape)
+                                .clickable { rulesExpanded = !rulesExpanded }
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                .testTag("profile_rules_toggle"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                ProfileIconBadge(
+                                    icon = Icons.Default.MenuBook,
+                                    tint = RunnerEmerald,
+                                    bg = RunnerEmeraldContainer
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text("Règles du jeu", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                    Text(
+                                        text = if (rulesExpanded) "Masquer le guide" else "4 principes clés pour jouer",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = if (rulesExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = if (rulesExpanded) "Réduire les règles" else "Afficher les règles",
+                                tint = TextSecondary
+                            )
+                        }
+
+                        AnimatedVisibility(visible = rulesExpanded) {
+                            Column(
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                HorizontalDivider(color = SurfaceBorder)
+                                ManualItem(
+                                    number = "1",
+                                    title = "Salon en ligne & vrais joueurs",
+                                    body = "L'hôte crée un salon en ligne, partage le QR code ou code, puis attribue le rôle Chasseur ou Fuyard à chaque joueur avant de lancer."
+                                )
+                                HorizontalDivider(color = SurfaceBorder)
+                                ManualItem(
+                                    number = "2",
+                                    title = "Révélation périodique des fuyards",
+                                    body = "La position des fuyards reste affichée de manière fixe avec leur photo et pseudo jusqu'à l'actualisation suivante (intervalle réglable dans le salon)."
+                                )
+                                HorizontalDivider(color = SurfaceBorder)
+                                ManualItem(
+                                    number = "3",
+                                    title = "Capture à tout moment par code",
+                                    body = "Sans détection de proximité : appuyez sur Attraper à n'importe quel moment et saisissez le code secret à 4 chiffres du fuyard."
+                                )
+                                HorizontalDivider(color = SurfaceBorder)
+                                ManualItem(
+                                    number = "4",
+                                    title = "Limite de jeu & mode Tempête",
+                                    body = "Jouez sans zone (libre), en Rond, Polygone ou Tempête rétrécissante. Sortir d'une zone définie révèle immédiatement votre position aux chasseurs."
+                                )
+                            }
+                        }
                     }
                 }
             }

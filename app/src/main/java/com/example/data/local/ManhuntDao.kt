@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -81,6 +82,15 @@ interface ManhuntDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAllLeaderboardEntries(entries: List<LeaderboardEntryEntity>)
 
+    @Query("DELETE FROM leaderboard WHERE playerId = :playerId")
+    suspend fun deleteLeaderboardEntry(playerId: String)
+
     @Query("DELETE FROM leaderboard")
     suspend fun clearLeaderboard()
+
+    @Transaction
+    suspend fun replaceLeaderboard(entries: List<LeaderboardEntryEntity>) {
+        clearLeaderboard()
+        upsertAllLeaderboardEntries(entries)
+    }
 }

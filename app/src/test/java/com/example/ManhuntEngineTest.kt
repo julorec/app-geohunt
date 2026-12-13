@@ -797,6 +797,53 @@ class ManhuntEngineTest {
         assertTrue("Runner at 440m must be marked outOfZone after wave shrinks zone to 375m", state.humanAgent?.outOfZone == true)
         assertTrue(state.pings.any { it.isOutOfZoneAlert && it.agentId == "human" })
     }
+
+    @Test
+    fun geoUtilsHandlesAntipodalPolarAntimeridianAndNaNInputsSafely() {
+        // Antipodal points must produce finite distance ~20015km (no NaN from sqrt of negative)
+        val antipodalDist = GeoUtils.distanceMeters(GeoPoint(0.0, 0.0), GeoPoint(0.0, 180.0))
+        assertTrue(antipodalDist.isFinite() && antipodalDist > 20_000_000.0)
+
+        // Polar latitude must never divide by zero in metersPerPixel
+        val polarMpp = GeoUtils.metersPerPixel(90.0, 15.0)
+        assertTrue(polarMpp.isFinite() && polarMpp > 0.0)
+
+        // Offset crossing antimeridian wraps longitude cleanly into [-180, 180]
+        val wrapped = GeoUtils.offsetPoint(GeoPoint(0.0, 179.99), 5_000.0, 90.0)
+        assertTrue(GeoUtils.isValidPoint(wrapped))
+        assertTrue(wrapped.longitude in -180.0..180.0)
+
+        // Invalid coordinates are rejected by isValidPoint and distanceMeters returns 0.0
+        assertFalse(GeoUtils.isValidPoint(GeoPoint(Double.NaN, 2.35)))
+        assertFalse(GeoUtils.isValidPoint(GeoPoint(95.0, 2.35)))
+        assertEquals(0.0, GeoUtils.distanceMeters(GeoPoint(Double.NaN, 0.0), GeoPoint(48.8, 2.3)), 0.0001)
+    }
+
+    @Test
+    fun qrCodecRejectsMalformedOversizedAndOutOfBoundsPayloads() {
+        val oversized = "MHG1|code=123456|arena=" + "A".repeat(4200)
+        assertEquals(null, MatchQrCodec.decode(oversized, "Tester"))
+
+        val invalidCode = "MHG1|code=DROP TABLE;--|lat=48.85|lon=2.35"
+        assertEquals(null, MatchQrCodec.decode(invalidCode, "Tester"))
+
+        val outOfBoundsCoords = "MHG1|code=123456|lat=120.0|lon=2.35"
+        assertEquals(null, MatchQrCodec.decode(outOfBoundsCoords, "Tester"))
+
+        val nanCoords = "MHG1|code=123456|lat=NaN|lon=2.35"
+        assertEquals(null, MatchQrCodec.decode(nanCoords, "Tester"))
+
+        // Invalid GPS coordinates passed to engine must not corrupt agent position
+        val engine = ManhuntEngine()
+        val center = GeoPoint(48.8566, 2.3522)
+        val state = engine.createInitialMatch(
+            MatchConfig(center = center, lobbyPlayers = twoPlayerRoster(PlayerRole.RUNNER)),
+            random = Random(2)
+        )
+        val afterInvalid = engine.updateHumanPosition(state, GeoPoint(Double.NaN, Double.POSITIVE_INFINITY))
+        assertEquals(state.humanAgent?.position, afterInvalid.humanAgent?.position)
+    }
 }
+
 
 

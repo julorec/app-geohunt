@@ -1,19 +1,20 @@
 package com.example.domain
 
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.random.Random
 
 class ManhuntEngine {
 
-    private var eventCounter = 0
-    private var pingCounter = 0
+    private val eventCounter = AtomicInteger(0)
+    private val pingCounter = AtomicInteger(0)
 
     fun createInitialMatch(
         config: MatchConfig,
         random: Random = Random.Default
     ): LiveMatchState {
-        eventCounter = 0
-        pingCounter = 0
+        eventCounter.set(0)
+        pingCounter.set(0)
 
         val normalizedBoundaryMode = if (config.shrinkingZoneEnabled) PlayBoundaryMode.CIRCLE else config.boundaryMode
         val effectiveCenter = if (normalizedBoundaryMode == PlayBoundaryMode.POLYGON && config.boundaryPolygon.size >= 3) {
@@ -107,7 +108,7 @@ class ManhuntEngine {
         bearingDeg: Double? = null,
         accuracyMeters: Float = 0f
     ): LiveMatchState {
-        if (state.phase == MatchPhase.FINISHED) return state
+        if (state.phase == MatchPhase.FINISHED || !GeoUtils.isValidPoint(newPosition)) return state
         val human = state.humanAgent ?: return state
         val rawMovedDist = GeoUtils.distanceMeters(human.position, newPosition)
 
@@ -254,11 +255,17 @@ class ManhuntEngine {
     }
 
     private fun nextSecretCode(used: MutableSet<String>, random: Random): String {
-        var code: String
-        do {
-            code = random.nextInt(1000, 10000).toString()
-        } while (!used.add(code))
-        return code
+        var attempts = 0
+        while (attempts < 5000) {
+            val code = random.nextInt(1000, 10000).toString()
+            if (used.add(code)) return code
+            attempts++
+        }
+        for (candidate in 1000..9999) {
+            val code = candidate.toString()
+            if (used.add(code)) return code
+        }
+        return random.nextInt(1000, 10000).toString()
     }
 
     fun tick(
@@ -331,7 +338,7 @@ class ManhuntEngine {
                         emittedCount++
                         pings.add(
                             PingMarker(
-                                id = "ping_${++pingCounter}",
+                                id = "ping_${pingCounter.incrementAndGet()}",
                                 agentId = runner.id,
                                 callsign = runner.callsign,
                                 position = runner.position,
@@ -369,7 +376,7 @@ class ManhuntEngine {
                     pings.add(
                         0,
                         PingMarker(
-                            id = "ping_${++pingCounter}",
+                            id = "ping_${pingCounter.incrementAndGet()}",
                             agentId = agent.id,
                             callsign = agent.callsign,
                             position = agent.position,
@@ -864,7 +871,7 @@ class ManhuntEngine {
 
     private fun makeEvent(sec: Int, msg: String, severity: EventSeverity): TacticalEvent {
         return TacticalEvent(
-            id = "ev_${++eventCounter}",
+            id = "ev_${eventCounter.incrementAndGet()}",
             timestampSec = sec,
             messageFr = msg,
             severity = severity

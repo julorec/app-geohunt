@@ -16,7 +16,9 @@ import kotlinx.coroutines.launch
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.security.MessageDigest
 import java.util.Collections
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 data class TileDrawLookup(
@@ -27,9 +29,13 @@ data class TileDrawLookup(
 )
 
 /**
- * Fetches crisp, keyless OpenStreetMap-based Retina (@2x, 512x512) cartography tiles
- * (CARTO Voyager clean OSM primary, CARTO Positron secondary, OSM Standard fallback)
- * without destructive pixel-by-pixel color remapping.
+ * Fetches crisp, 100% keyless, clean low-contrast cartography tiles:
+ * 1. Esri World Topo Map (minimalist, low-contrast, zero POI clutter, z=2..19, no API key)
+ * 2. OpenStreetMap Humanitarian (HOT) (muted low-contrast OSM style, z=2..18, no API key)
+ * 3. OpenStreetMap Standard & OSM France fallbacks (100% keyless)
+ *
+ * Automatically rejects HTTP 200 placeholder/watermark images (e.g., Esri "Map data not yet available"
+ * or API-key watermark responses) so the fallback chain always renders real map data.
  */
 class OsmTileManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -43,8 +49,8 @@ class OsmTileManager {
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
-    // 64 MB memory-bounded cache (~64 full 512x512 @2x ARGB Retina tiles)
-    private val cache = object : LruCache<String, ImageBitmap>(64 * 1024) {
+    // 48 MB memory-bounded cache (~192 full 256x256 ARGB tiles)
+    private val cache = object : LruCache<String, ImageBitmap>(48 * 1024) {
         override fun sizeOf(key: String, value: ImageBitmap): Int {
             return ((value.width * value.height * 4) / 1024).coerceAtLeast(1)
         }
@@ -130,12 +136,15 @@ class OsmTileManager {
         return runCatching {
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "ManhuntGPS-Android/1.10 (tactical-gps-game)")
+                .header("User-Agent", "ManhuntGPS-Android/1.12 (tactical-gps-game)")
+                .header("Accept", "image/png,image/jpeg,image/webp,*/*;q=0.8")
                 .build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
+                val contentType = resp.header("Content-Type")
+                val etag = resp.header("ETag")
                 val bytes = resp.body?.bytes() ?: return@use null
-                if (bytes.isEmpty()) return@use null
+                if (isBlockedPlaceholderTile(contentType, etag, bytes)) return@use null
                 val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@use null
                 raw.asImageBitmap()
             }
@@ -143,24 +152,62 @@ class OsmTileManager {
     }
 
     companion object {
-        private val cartoSubdomains = arrayOf("a", "b", "c", "d")
-        private val osmFrSubdomains = arrayOf("a", "b", "c")
+        private val osmSubdomains = arrayOf("a", "b", "c")
+
+        // Known Esri "Map data not yet available" HTTP 200 placeholder tile signature
+        internal const val ESRI_NO_DATA_ETAG = "1s4u7l9lo7u68"
+        internal const val ESRI_NO_DATA_BYTE_SIZE = 2521
+        internal const val ESRI_NO_DATA_MD5 = "f27d9de7f80c13501f470595e327aa6d"
+
+        internal fun isBlockedPlaceholderTile(
+            contentType: String?,
+            etag: String?,
+            bytes: ByteArray
+        ): Boolean {
+            if (bytes.isEmpty()) return true
+            val normalizedType = contentType?.substringBefore(';')?.trim()?.lowercase(Locale.US)
+            if (normalizedType != null && !normalizedType.startsWith("image/")) {
+                return true
+            }
+            val normalizedEtag = etag
+                ?.trim()
+                ?.removePrefix("W/")
+                ?.removePrefix("w/")
+                ?.trim('"')
+                ?.lowercase(Locale.US)
+            if (normalizedEtag == ESRI_NO_DATA_ETAG) return true
+            if (normalizedEtag != null && normalizedEtag.startsWith("wm-")) return true
+            if (bytes.size == ESRI_NO_DATA_BYTE_SIZE && md5Hex(bytes) == ESRI_NO_DATA_MD5) {
+                return true
+            }
+            return false
+        }
+
+        private fun md5Hex(bytes: ByteArray): String {
+            val digest = MessageDigest.getInstance("MD5").digest(bytes)
+            val sb = StringBuilder(digest.size * 2)
+            for (b in digest) {
+                sb.append(String.format(Locale.US, "%02x", b.toInt() and 0xFF))
+            }
+            return sb.toString()
+        }
 
         internal fun buildTileCandidateUrls(zoom: Int, x: Int, y: Int): List<String> {
-            val cartoSub = cartoSubdomains[((x + y) % 4 + 4) % 4]
-            val osmSub = osmFrSubdomains[((x + y) % 3 + 3) % 3]
-            val key = "$zoom/$x/$y"
+            val osmSub = osmSubdomains[((x + y) % 3 + 3) % 3]
             return buildList {
-                // 1. Clean minimalist low-contrast OpenStreetMap HD @2x (CARTO Voyager)
-                add("https://$cartoSub.basemaps.cartocdn.com/rastertiles/voyager/$key@2x.png")
-                // 2. Ultra-clean neutral low-contrast OSM HD @2x fallback (CARTO Positron)
-                add("https://$cartoSub.basemaps.cartocdn.com/light_all/$key@2x.png")
-                // 3. Keyless OpenStreetMap France fallback
-                add("https://$osmSub.tile.openstreetmap.fr/osmfr/$key.png")
-                // 4. Keyless official OpenStreetMap Standard fallback
-                if (zoom <= 19) {
-                    add("https://tile.openstreetmap.org/$key.png")
+                // 1. Esri World Topo Map: ultra-clean, low-contrast, zero POI clutter, z=2..19, 100% keyless
+                // Note: ArcGIS REST tile order is /tile/{z}/{y}/{x}
+                add("https://services.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/$zoom/$y/$x")
+                // 2. OpenStreetMap Humanitarian (HOT): clean muted pastel OSM style (supports up to z=18)
+                if (zoom <= 18) {
+                    add("https://$osmSub.tile.openstreetmap.fr/hot/$zoom/$x/$y.png")
                 }
+                // 3. Official OpenStreetMap Standard (keyless, up to z=19)
+                if (zoom <= 19) {
+                    add("https://tile.openstreetmap.org/$zoom/$x/$y.png")
+                }
+                // 4. OpenStreetMap France fallback
+                add("https://$osmSub.tile.openstreetmap.fr/osmfr/$zoom/$x/$y.png")
             }
         }
     }

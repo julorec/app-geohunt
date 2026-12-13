@@ -5,9 +5,11 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.SystemClock
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlin.math.abs
 
 class CompassTracker(context: Context) {
     private val sensorManager =
@@ -32,22 +34,50 @@ class CompassTracker(context: Context) {
         val rotationMatrix = FloatArray(9)
         val orientation = FloatArray(3)
 
+        var smoothedHeading: Double? = null
+        var lastEmittedHeading = Double.NaN
+        var lastEmitTimeMs = 0L
+
+        fun emitSmoothed(rawDeg: Double) {
+            if (!rawDeg.isFinite()) return
+            val normalized = ((rawDeg % 360.0) + 360.0) % 360.0
+            val current = smoothedHeading
+            val next = if (current == null) {
+                normalized
+            } else {
+                // Interpolation circulaire pour éviter les sauts autour de 0°/360°
+                val delta = ((normalized - current + 540.0) % 360.0) - 180.0
+                ((current + delta * 0.25) + 360.0) % 360.0
+            }
+            smoothedHeading = next
+
+            val now = SystemClock.elapsedRealtime()
+            val angularDelta = if (lastEmittedHeading.isNaN()) {
+                360.0
+            } else {
+                abs(((next - lastEmittedHeading + 540.0) % 360.0) - 180.0)
+            }
+            if (angularDelta >= 1.5 && (now - lastEmitTimeMs >= 50L || lastEmitTimeMs == 0L)) {
+                lastEmittedHeading = next
+                lastEmitTimeMs = now
+                trySend(next)
+            }
+        }
+
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
                 when (event.sensor.type) {
                     Sensor.TYPE_ROTATION_VECTOR -> {
                         SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
                         SensorManager.getOrientation(rotationMatrix, orientation)
-                        val deg = ((Math.toDegrees(orientation[0].toDouble()) + 360.0) % 360.0)
-                        trySend(deg)
+                        emitSmoothed(Math.toDegrees(orientation[0].toDouble()))
                     }
                     Sensor.TYPE_ACCELEROMETER -> {
                         System.arraycopy(event.values, 0, gravity, 0, 3)
                         hasGravity = true
                         if (hasMagnet && SensorManager.getRotationMatrix(rotationMatrix, null, gravity, geomagnetic)) {
                             SensorManager.getOrientation(rotationMatrix, orientation)
-                            val deg = ((Math.toDegrees(orientation[0].toDouble()) + 360.0) % 360.0)
-                            trySend(deg)
+                            emitSmoothed(Math.toDegrees(orientation[0].toDouble()))
                         }
                     }
                     Sensor.TYPE_MAGNETIC_FIELD -> {
@@ -55,8 +85,7 @@ class CompassTracker(context: Context) {
                         hasMagnet = true
                         if (hasGravity && SensorManager.getRotationMatrix(rotationMatrix, null, gravity, geomagnetic)) {
                             SensorManager.getOrientation(rotationMatrix, orientation)
-                            val deg = ((Math.toDegrees(orientation[0].toDouble()) + 360.0) % 360.0)
-                            trySend(deg)
+                            emitSmoothed(Math.toDegrees(orientation[0].toDouble()))
                         }
                     }
                 }

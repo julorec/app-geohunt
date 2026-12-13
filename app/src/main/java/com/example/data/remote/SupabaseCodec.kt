@@ -6,7 +6,6 @@ import com.example.domain.AgentState
 import com.example.domain.GeoPoint
 import com.example.domain.LobbyPlayer
 import com.example.domain.MatchConfig
-import com.example.domain.MatchOutcome
 import com.example.domain.PlayBoundaryMode
 import com.example.domain.PlayerRole
 import com.example.domain.StormShrinkMode
@@ -61,7 +60,7 @@ object SupabaseCodec {
     }
 
     fun decodeLeaderboardList(json: String, currentUserId: String): List<LeaderboardEntryEntity> {
-        val arr = JSONArray(json)
+        val arr = runCatching { JSONArray(json) }.getOrNull() ?: return emptyList()
         val result = mutableListOf<LeaderboardEntryEntity>()
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
@@ -97,20 +96,24 @@ object SupabaseCodec {
         }
     }
 
-    fun encodeMatchUpsert(
-        hostPlayerId: String,
-        config: MatchConfig,
-        status: String = "LOBBY",
-        includeStormDetails: Boolean = true
-    ): JSONObject {
-        val polyArray = JSONArray().apply {
-            config.boundaryPolygon.forEach { pt ->
+    fun encodeBoundaryPolygon(points: List<GeoPoint>): JSONArray {
+        return JSONArray().apply {
+            points.forEach { pt ->
                 put(JSONObject().apply {
                     put("lat", pt.latitude)
                     put("lon", pt.longitude)
                 })
             }
         }
+    }
+
+    fun encodeMatchUpsert(
+        hostPlayerId: String,
+        config: MatchConfig,
+        status: String = "LOBBY",
+        includeStormDetails: Boolean = true
+    ): JSONObject {
+        val polyArray = encodeBoundaryPolygon(config.boundaryPolygon)
         return JSONObject().apply {
             put("session_code", config.sessionCode)
             put("host_player_id", hostPlayerId)
@@ -133,6 +136,35 @@ object SupabaseCodec {
                 put("storm_shrink_percent", config.stormShrinkPercentPerWave)
                 put("storm_min_radius_meters", config.stormMinRadiusMeters)
             }
+        }
+    }
+
+    fun encodeUpsertHostMatchRpc(
+        hostPlayerId: String,
+        config: MatchConfig,
+        hostAvatarData: String? = null
+    ): JSONObject {
+        return JSONObject().apply {
+            put("p_host_player_id", hostPlayerId)
+            put("p_session_code", config.sessionCode)
+            put("p_host_callsign", config.hostCallsign.ifBlank { config.playerCallsign })
+            put("p_host_avatar_data", hostAvatarData ?: JSONObject.NULL)
+            put("p_host_role", config.playerRole.name)
+            put("p_arena_name", config.arenaName)
+            put("p_center_lat", config.center.latitude)
+            put("p_center_lon", config.center.longitude)
+            put("p_boundary_mode", config.boundaryMode.name)
+            put("p_initial_radius_meters", config.initialRadiusMeters)
+            put("p_boundary_polygon", encodeBoundaryPolygon(config.boundaryPolygon))
+            put("p_duration_seconds", config.durationSeconds)
+            put("p_head_start_seconds", config.headStartSeconds)
+            put("p_ping_interval_seconds", config.pingIntervalSeconds)
+            put("p_shrinking_zone_enabled", config.shrinkingZoneEnabled)
+            put("p_storm_shrink_mode", config.stormShrinkMode.name)
+            put("p_storm_wave_interval_seconds", config.stormWaveIntervalSeconds)
+            put("p_storm_shrink_percent", config.stormShrinkPercentPerWave)
+            put("p_storm_min_radius_meters", config.stormMinRadiusMeters)
+            put("p_captured_becomes_hunter", config.capturedBecomesHunter)
         }
     }
 
@@ -185,17 +217,21 @@ object SupabaseCodec {
     }
 
     fun decodeRemoteMatchPlayers(json: String): List<RemoteMatchPlayer> {
-        val arr = JSONArray(json)
+        val arr = runCatching { JSONArray(json) }.getOrNull() ?: return emptyList()
         val result = mutableListOf<RemoteMatchPlayer>()
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
             val pid = obj.optString("player_id", "").ifBlank { continue }
             val roleName = obj.optString("role", PlayerRole.RUNNER.name)
             val role = PlayerRole.entries.firstOrNull { it.name == roleName } ?: PlayerRole.RUNNER
-            val pingLat = if (obj.isNull("last_ping_lat")) null else obj.optDouble("last_ping_lat")
-            val pingLon = if (obj.isNull("last_ping_lon")) null else obj.optDouble("last_ping_lon")
+            val pingLat = if (obj.isNull("last_ping_lat")) null else obj.optDouble("last_ping_lat").takeIf { it.isFinite() }
+            val pingLon = if (obj.isNull("last_ping_lon")) null else obj.optDouble("last_ping_lon").takeIf { it.isFinite() }
             val pingSec = if (obj.isNull("last_ping_at_sec")) null else obj.optInt("last_ping_at_sec")
             val avatar = if (obj.isNull("avatar_data")) null else obj.optString("avatar_data", "").ifBlank { null }
+            val lat = obj.optDouble("lat", 0.0).takeIf { it.isFinite() } ?: 0.0
+            val lon = obj.optDouble("lon", 0.0).takeIf { it.isFinite() } ?: 0.0
+            val bearing = obj.optDouble("bearing_deg", 0.0).takeIf { it.isFinite() } ?: 0.0
+            val accuracy = obj.optDouble("accuracy_meters", 0.0).takeIf { it.isFinite() }?.toFloat() ?: 0f
             result += RemoteMatchPlayer(
                 playerId = pid,
                 callsign = obj.optString("callsign", "Agent"),
@@ -207,10 +243,10 @@ object SupabaseCodec {
                 secretCode = obj.optString("secret_code", ""),
                 captured = obj.optBoolean("captured", false),
                 outOfZone = obj.optBoolean("out_of_zone", false),
-                lat = obj.optDouble("lat", 0.0),
-                lon = obj.optDouble("lon", 0.0),
-                bearingDeg = obj.optDouble("bearing_deg", 0.0),
-                accuracyMeters = obj.optDouble("accuracy_meters", 0.0).toFloat(),
+                lat = lat,
+                lon = lon,
+                bearingDeg = bearing,
+                accuracyMeters = accuracy,
                 lastPingLat = pingLat,
                 lastPingLon = pingLon,
                 lastPingAtSec = pingSec
@@ -232,7 +268,11 @@ object SupabaseCodec {
         val poly = mutableListOf<GeoPoint>()
         for (i in 0 until polyArray.length()) {
             val pt = polyArray.optJSONObject(i) ?: continue
-            poly += GeoPoint(pt.optDouble("lat", 0.0), pt.optDouble("lon", 0.0))
+            val lat = pt.optDouble("lat", Double.NaN)
+            val lon = pt.optDouble("lon", Double.NaN)
+            if (lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0) {
+                poly += GeoPoint(lat, lon)
+            }
         }
 
         val hostPlayerId = row.optString("host_player_id", "")
@@ -253,27 +293,33 @@ object SupabaseCodec {
         val myRole = players.firstOrNull { it.playerId == localPlayerId }?.role ?: PlayerRole.RUNNER
         val guestRole = players.firstOrNull { !it.isHost && it.playerId != hostPlayerId }?.role ?: PlayerRole.RUNNER
         val initialRadius = row.optDouble("initial_radius_meters", 500.0)
+            .takeIf { it.isFinite() }?.coerceIn(50.0, 10_000.0) ?: 500.0
         val stormMode = StormShrinkMode.entries.firstOrNull {
             it.name == row.optString("storm_shrink_mode", StormShrinkMode.WAVES.name)
         } ?: StormShrinkMode.WAVES
         val stormWaveInterval = row.optInt("storm_wave_interval_seconds", 120).coerceIn(30, 300)
         val stormShrinkPercent = row.optInt("storm_shrink_percent", 15).coerceIn(5, 30)
         val stormMinRadius = row.optDouble("storm_min_radius_meters", 100.0)
-            .coerceIn(30.0, (initialRadius - 25.0).coerceAtLeast(30.0))
+            .takeIf { it.isFinite() }
+            ?.coerceIn(30.0, (initialRadius - 25.0).coerceAtLeast(30.0)) ?: 100.0
+        val centerLat = row.optDouble("center_lat", 48.8566)
+            .takeIf { it.isFinite() && it in -90.0..90.0 } ?: 48.8566
+        val centerLon = row.optDouble("center_lon", 2.3522)
+            .takeIf { it.isFinite() && it in -180.0..180.0 } ?: 2.3522
 
         return MatchConfig(
             sessionCode = row.optString("session_code", "433454"),
             arenaName = row.optString("arena_name", "Salon en ligne"),
-            center = GeoPoint(row.optDouble("center_lat", 48.8566), row.optDouble("center_lon", 2.3522)),
+            center = GeoPoint(centerLat, centerLon),
             isHost = isLocalHost,
             hostCallsign = row.optString("host_callsign", "Hôte"),
             guestAssignedRole = guestRole,
             playerRole = myRole,
             playerCallsign = localCallsign,
             lobbyPlayers = roster,
-            durationSeconds = row.optInt("duration_seconds", 600),
-            headStartSeconds = row.optInt("head_start_seconds", 20),
-            pingIntervalSeconds = row.optInt("ping_interval_seconds", 30),
+            durationSeconds = row.optInt("duration_seconds", 600).coerceIn(60, 7200),
+            headStartSeconds = row.optInt("head_start_seconds", 20).coerceIn(0, 300),
+            pingIntervalSeconds = row.optInt("ping_interval_seconds", 30).coerceIn(10, 300),
             boundaryMode = mode,
             initialRadiusMeters = initialRadius,
             boundaryPolygon = poly,
@@ -289,7 +335,15 @@ object SupabaseCodec {
     }
 
     fun decodeCaptureResult(json: String): RemoteCaptureResult {
-        val obj = JSONObject(json)
+        val obj = runCatching { JSONObject(json) }.getOrNull()
+            ?: return RemoteCaptureResult(
+                ok = false,
+                error = "Réponse serveur invalide.",
+                targetPlayerId = null,
+                targetCallsign = null,
+                convertedToHunter = false,
+                matchFinished = false
+            )
         return RemoteCaptureResult(
             ok = obj.optBoolean("ok", false),
             error = if (obj.isNull("error")) null else obj.optString("error"),
@@ -301,7 +355,15 @@ object SupabaseCodec {
     }
 
     fun decodeLeaveLobbyResult(json: String): RemoteLeaveLobbyResult {
-        val obj = JSONObject(json)
+        val obj = runCatching { JSONObject(json) }.getOrNull()
+            ?: return RemoteLeaveLobbyResult(
+                left = false,
+                transferred = false,
+                newHostId = null,
+                newHostCallsign = null,
+                aborted = false,
+                closed = false
+            )
         return RemoteLeaveLobbyResult(
             left = obj.optBoolean("left", true),
             transferred = obj.optBoolean("transferred", false),
@@ -317,7 +379,7 @@ object SupabaseCodec {
         viewerPlayerId: String,
         viewerCallsign: String
     ): RemoteMatchSnapshot? {
-        val obj = JSONObject(json)
+        val obj = runCatching { JSONObject(json) }.getOrNull() ?: return null
         if (!obj.optBoolean("found", false)) return null
         val matchRow = obj.optJSONObject("match_row") ?: return null
         val matchId = obj.optString("match_id", matchRow.optString("id", ""))
@@ -334,11 +396,13 @@ object SupabaseCodec {
         val playersArr = obj.optJSONArray("players") ?: JSONArray()
         val rawPlayers = decodeRemoteMatchPlayers(playersArr.toString())
         val isLobby = status == "LOBBY"
+        val isFinished = status == "FINISHED" || status == "ABORTED"
         val safePlayers = filterVisiblePlayersForViewer(
             viewerPlayerId = viewerPlayerId,
             players = rawPlayers,
-            isLobby = isLobby
-        ).ifEmpty { rawPlayers }
+            isLobby = isLobby,
+            isFinished = isFinished
+        )
         val config = decodeMatchConfigFromRow(
             row = matchRow,
             players = safePlayers,
@@ -359,25 +423,29 @@ object SupabaseCodec {
 
     /**
      * Defense-in-depth visibility filter matching MapVisibilityPolicy & SQL RPC get_visible_match_players:
-     * - In LOBBY, all participants see the full Salon roster (without coordinates or secret codes).
+     * - In LOBBY or FINISHED/ABORTED, all participants see the full roster (without coordinates, bearing, accuracy, or secret codes).
      * - During an active match:
      *   - Runners NEVER receive hunter coordinates or other runners' secret codes.
-     *   - Hunters NEVER receive runner secret codes, and only see live runner coordinates when out_of_zone = true.
+     *   - Hunters NEVER receive runner secret codes, and only see live runner coordinates/bearing/accuracy when out_of_zone = true.
      */
     fun filterVisiblePlayersForViewer(
         viewerPlayerId: String,
         players: List<RemoteMatchPlayer>,
-        isLobby: Boolean = false
+        isLobby: Boolean = false,
+        isFinished: Boolean = false
     ): List<RemoteMatchPlayer> {
-        if (isLobby) {
+        if (isLobby || isFinished) {
             return players.map { target ->
-                if (target.playerId == viewerPlayerId) {
-                    target
+                if (isLobby && target.playerId == viewerPlayerId) {
+                    target.copy(secretCode = "", lat = 0.0, lon = 0.0, bearingDeg = 0.0, accuracyMeters = 0f)
                 } else {
                     target.copy(
                         secretCode = "",
+                        outOfZone = false,
                         lat = 0.0,
                         lon = 0.0,
+                        bearingDeg = 0.0,
+                        accuracyMeters = 0f,
                         lastPingLat = null,
                         lastPingLon = null,
                         lastPingAtSec = null
@@ -405,10 +473,13 @@ object SupabaseCodec {
                     if (sanitizedTarget.role == PlayerRole.HUNTER) {
                         sanitizedTarget.copy(secretCode = "", outOfZone = false)
                     } else {
+                        val exposeLive = !sanitizedTarget.captured && sanitizedTarget.outOfZone
                         sanitizedTarget.copy(
                             secretCode = "",
-                            lat = if (sanitizedTarget.outOfZone) sanitizedTarget.lat else 0.0,
-                            lon = if (sanitizedTarget.outOfZone) sanitizedTarget.lon else 0.0
+                            lat = if (exposeLive) sanitizedTarget.lat else 0.0,
+                            lon = if (exposeLive) sanitizedTarget.lon else 0.0,
+                            bearingDeg = if (exposeLive) sanitizedTarget.bearingDeg else 0.0,
+                            accuracyMeters = if (exposeLive) sanitizedTarget.accuracyMeters else 0f
                         )
                     }
                 }
@@ -420,7 +491,9 @@ object SupabaseCodec {
         val cleanBase = baseUrl.trim().trimEnd('/')
         val cleanBucket = bucket.trim().trim('/')
         val cleanPath = storagePath.trim().trimStart('/')
-        if (cleanBase.isBlank() || cleanBucket.isBlank() || cleanPath.isBlank()) return ""
+        if (!cleanBase.startsWith("https://", ignoreCase = true) || cleanBucket.isBlank() || cleanPath.isBlank()) {
+            return ""
+        }
         val encodedPath = cleanPath.split("/").joinToString("/") { segment ->
             java.net.URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
         }
@@ -489,9 +562,9 @@ object SupabaseCodec {
         val updatedAtRaw = if (obj.isNull("updated_at")) "" else obj.optString("updated_at", "").trim()
         val updatedAtEpochSec = parseIsoTimestampToEpochSec(updatedAtRaw)
 
+        // Sécurité : seul HTTPS est accepté pour télécharger un APK (aucun lien http:// en clair)
         val resolvedUrl = when {
-            explicitUrl.startsWith("https://", ignoreCase = true) ||
-                explicitUrl.startsWith("http://", ignoreCase = true) -> explicitUrl
+            explicitUrl.startsWith("https://", ignoreCase = true) -> explicitUrl
             storagePath.isNotBlank() -> buildStoragePublicUrl(supabaseBaseUrl, bucket, storagePath)
             else -> ""
         }
@@ -540,4 +613,3 @@ object SupabaseCodec {
         }
     }
 }
-

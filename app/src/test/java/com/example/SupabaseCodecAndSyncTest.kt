@@ -813,21 +813,30 @@ class SupabaseCodecAndSyncTest {
     fun cleanLowContrastOsmTileUrlsAndHiDpiScalingWork() {
         val urls = com.example.hardware.OsmTileManager.buildTileCandidateUrls(16, 33194, 22548)
         assertEquals(4, urls.size)
-        assertTrue(
-            "Primary tile source should be keyless HD @2x CARTO Voyager (clean OSM)",
-            urls[0].contains("basemaps.cartocdn.com/rastertiles/voyager/16/33194/22548@2x.png")
+        assertEquals(
+            "https://services.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/16/22548/33194",
+            urls[0]
         )
         assertTrue(
-            "Secondary fallback should be keyless HD @2x CARTO Positron",
-            urls[1].contains("basemaps.cartocdn.com/light_all/16/33194/22548@2x.png")
-        )
-        assertTrue(
-            "Third fallback should be OSM France",
-            urls[2].contains("tile.openstreetmap.fr/osmfr/16/33194/22548.png")
+            "Secondary fallback should be keyless OSM Humanitarian (HOT)",
+            urls[1].contains("tile.openstreetmap.fr/hot/16/33194/22548.png")
         )
         assertEquals(
             "https://tile.openstreetmap.org/16/33194/22548.png",
-            urls[3]
+            urls[2]
+        )
+        assertTrue(
+            "Fourth fallback should be OSM France",
+            urls[3].contains("tile.openstreetmap.fr/osmfr/16/33194/22548.png")
+        )
+        assertTrue("No CARTO URLs should remain", urls.none { it.contains("cartocdn") })
+
+        // At z=19, HOT (max z=18) is omitted automatically
+        val z19Urls = com.example.hardware.OsmTileManager.buildTileCandidateUrls(19, 265552, 180384)
+        assertTrue(z19Urls.none { it.contains("/hot/") })
+        assertEquals(
+            "https://services.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/19/180384/265552",
+            z19Urls[0]
         )
 
         // HiDPI metersPerPixel scaling consistency
@@ -835,6 +844,155 @@ class SupabaseCodecAndSyncTest {
         val mpp512 = com.example.domain.GeoUtils.metersPerPixel(48.8566, 15.0, 512.0)
         assertEquals(mpp256 / 2.0, mpp512, 0.0001)
     }
+
+    @Test
+    fun placeholderTileGuardAndAutomaticDayNightMapThemeWork() {
+        val sampleImageBytes = ByteArray(1024) { it.toByte() }
+
+        // Rejects empty, non-image API-key JSON/HTML errors, CARTO watermark ETags, and Esri no-data tiles
+        assertTrue(com.example.hardware.OsmTileManager.isBlockedPlaceholderTile("image/png", null, ByteArray(0)))
+        assertTrue(com.example.hardware.OsmTileManager.isBlockedPlaceholderTile("application/json; charset=utf-8", null, sampleImageBytes))
+        assertTrue(com.example.hardware.OsmTileManager.isBlockedPlaceholderTile("text/html", null, sampleImageBytes))
+        assertTrue(com.example.hardware.OsmTileManager.isBlockedPlaceholderTile("image/png", "\"wm-apikey-123\"", sampleImageBytes))
+        assertTrue(com.example.hardware.OsmTileManager.isBlockedPlaceholderTile("image/jpeg", "\"1s4u7l9lo7u68\"", sampleImageBytes))
+        assertTrue(com.example.hardware.OsmTileManager.isBlockedPlaceholderTile("image/jpeg", "W/\"1s4u7l9lo7u68\"", sampleImageBytes))
+
+        // Accepts valid map tiles
+        assertFalse(com.example.hardware.OsmTileManager.isBlockedPlaceholderTile("image/jpeg", "\"2p1k1n9l01r78\"", sampleImageBytes))
+        assertFalse(com.example.hardware.OsmTileManager.isBlockedPlaceholderTile("image/png", "\"47affeabab264c2b6f3bca6a6549eee0\"", sampleImageBytes))
+
+        // Automatic local-hour Day/Night schedule: Night = 20:00..06:59, Day = 07:00..19:59
+        assertTrue(com.example.ui.components.MapColorThemes.isNightHour(20))
+        assertTrue(com.example.ui.components.MapColorThemes.isNightHour(23))
+        assertTrue(com.example.ui.components.MapColorThemes.isNightHour(0))
+        assertTrue(com.example.ui.components.MapColorThemes.isNightHour(6))
+        assertFalse(com.example.ui.components.MapColorThemes.isNightHour(7))
+        assertFalse(com.example.ui.components.MapColorThemes.isNightHour(13))
+        assertFalse(com.example.ui.components.MapColorThemes.isNightHour(19))
+
+        // Manual override cycling immediately flips from current auto theme and cleanly returns to AUTO
+        val nextFromAutoDay = com.example.ui.components.MapColorThemes.nextOverride(
+            com.example.ui.components.MapThemeOverride.AUTO,
+            isAutoNight = false
+        )
+        assertEquals(com.example.ui.components.MapThemeOverride.NIGHT, nextFromAutoDay)
+        val nextFromNightInDay = com.example.ui.components.MapColorThemes.nextOverride(nextFromAutoDay, isAutoNight = false)
+        assertEquals(com.example.ui.components.MapThemeOverride.DAY, nextFromNightInDay)
+        assertEquals(
+            com.example.ui.components.MapThemeOverride.AUTO,
+            com.example.ui.components.MapColorThemes.nextOverride(nextFromNightInDay, isAutoNight = false)
+        )
+
+        // Day filter softens harsh white glare into warm low-contrast paper
+        val (dayWhiteR, dayWhiteG, dayWhiteB) = com.example.ui.components.MapColorThemes.applyMatrixToRgb(
+            com.example.ui.components.MapColorThemes.dayColorMatrixValues,
+            255, 255, 255
+        )
+        assertTrue("Day white should soften glare below 246", dayWhiteR in 232..246 && dayWhiteG in 232..246)
+        assertTrue("Day paper tone should be slightly warm", dayWhiteB <= dayWhiteR)
+
+        // Night filter preserves hue while inverting luminance (dark slate ground, green parks, blue water, crisp light labels)
+        val nightMatrix = com.example.ui.components.MapColorThemes.nightColorMatrixValues
+        val (groundR, groundG, groundB) = com.example.ui.components.MapColorThemes.applyMatrixToRgb(nightMatrix, 238, 238, 234)
+        assertTrue("Night ground should be matte dark slate ($groundR,$groundG,$groundB)", groundR in 24..64 && groundG in 28..68 && groundB in 30..72)
+
+        val (parkR, parkG, parkB) = com.example.ui.components.MapColorThemes.applyMatrixToRgb(nightMatrix, 206, 232, 194)
+        assertTrue("Night parks should stay deep forest green ($parkR,$parkG,$parkB)", parkG > parkR && parkG > parkB && parkG < 100)
+
+        val (waterR, waterG, waterB) = com.example.ui.components.MapColorThemes.applyMatrixToRgb(nightMatrix, 170, 214, 240)
+        assertTrue("Night water should stay deep midnight blue ($waterR,$waterG,$waterB)", waterB > waterG && waterB > waterR && waterB < 140)
+
+        val (labelR, labelG, labelB) = com.example.ui.components.MapColorThemes.applyMatrixToRgb(nightMatrix, 40, 40, 40)
+        assertTrue("Night street labels should be soft bright off-white ($labelR,$labelG,$labelB)", labelR in 185..240 && labelG in 190..242 && labelB in 195..248)
+    }
+
+    @Test
+    fun malformedJsonNeverThrowsAndUpdateRejectsNonHttpsDownloadUrls() {
+        val htmlErrorBody = "<html><body>502 Bad Gateway</body></html>"
+        assertTrue(SupabaseCodec.decodeRemoteMatchPlayers(htmlErrorBody).isEmpty())
+        assertNull(SupabaseCodec.decodeMatchStateSnapshot(htmlErrorBody, "p1", "Tester"))
+        assertFalse(SupabaseCodec.decodeCaptureResult(htmlErrorBody).ok)
+        assertFalse(SupabaseCodec.decodeLeaveLobbyResult(htmlErrorBody).left)
+        assertNull(SupabaseCodec.decodeAppReleaseInfo(htmlErrorBody, "https://xyz.supabase.co"))
+        assertTrue(SupabaseCodec.decodeLeaderboardList(htmlErrorBody, "p1").isEmpty())
+        assertNull(SupabaseCodec.decodeRemotePlayerProfile(htmlErrorBody))
+
+        // Reject insecure http:// or javascript: download_url values (stripped to empty so download button is disabled)
+        val httpOnlyJson = """
+            {"latest_version_code":9,"min_supported_version_code":1,"latest_version_name":"1.9","release_notes":"","storage_bucket":"app-releases","storage_path":"","download_url":"http://insecure.example.com/app.apk"}
+        """.trimIndent()
+        assertEquals(
+            "Non-HTTPS download_url without valid storage fallback must be stripped",
+            "",
+            SupabaseCodec.decodeAppReleaseInfo(httpOnlyJson, "https://xyz.supabase.co")?.downloadUrl
+        )
+
+        val jsSchemeJson = """
+            {"latest_version_code":9,"min_supported_version_code":1,"latest_version_name":"1.9","release_notes":"","storage_bucket":"app-releases","storage_path":"","download_url":"javascript:alert(1)"}
+        """.trimIndent()
+        assertEquals(
+            "",
+            SupabaseCodec.decodeAppReleaseInfo(jsSchemeJson, "https://xyz.supabase.co")?.downloadUrl
+        )
+    }
+
+    @Test
+    fun visibilityFilterMasksHiddenTelemetryAndSupportsFinishedRoster() {
+        val players = listOf(
+            RemoteMatchPlayer(
+                playerId = "hunter-1",
+                callsign = "Chasseur",
+                role = PlayerRole.HUNTER,
+                isHuman = true,
+                isHost = true,
+                secretCode = "",
+                captured = false,
+                outOfZone = false,
+                lat = 48.85,
+                lon = 2.35,
+                bearingDeg = 125.0,
+                accuracyMeters = 6f,
+                lastPingLat = null,
+                lastPingLon = null,
+                lastPingAtSec = null
+            ),
+            RemoteMatchPlayer(
+                playerId = "runner-1",
+                callsign = "Fuyard",
+                role = PlayerRole.RUNNER,
+                isHuman = true,
+                isHost = false,
+                secretCode = "9182",
+                captured = false,
+                outOfZone = false,
+                lat = 48.86,
+                lon = 2.36,
+                bearingDeg = 270.0,
+                accuracyMeters = 14f,
+                lastPingLat = 48.859,
+                lastPingLon = 2.359,
+                lastPingAtSec = 30
+            )
+        )
+
+        // Unknown outsider outside lobby/finished receives empty list (no leak)
+        assertTrue(SupabaseCodec.filterVisiblePlayersForViewer("outsider", players).isEmpty())
+
+        // In-zone runner seen by hunter must have lat, lon, bearingDeg, and accuracyMeters zeroed
+        val hunterView = SupabaseCodec.filterVisiblePlayersForViewer("hunter-1", players)
+        val hiddenRunner = hunterView.first { it.playerId == "runner-1" }
+        assertEquals(0.0, hiddenRunner.lat, 0.0001)
+        assertEquals(0.0, hiddenRunner.lon, 0.0001)
+        assertEquals(0.0, hiddenRunner.bearingDeg, 0.0001)
+        assertEquals(0f, hiddenRunner.accuracyMeters, 0.0001f)
+        assertEquals("", hiddenRunner.secretCode)
+
+        // Finished match exposes full roster for scoreboard, while stripping live coordinates & secret codes
+        val finishedView = SupabaseCodec.filterVisiblePlayersForViewer("runner-1", players, isFinished = true)
+        assertEquals(2, finishedView.size)
+        assertTrue(finishedView.all { it.lat == 0.0 && it.lon == 0.0 && it.bearingDeg == 0.0 && it.accuracyMeters == 0f && it.secretCode.isEmpty() })
+    }
 }
+
 
 

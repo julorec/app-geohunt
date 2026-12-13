@@ -1,5 +1,5 @@
 -- ============================================================================
--- Manhunt GPS - Schéma PostgreSQL, RPC & Realtime pour Supabase (Gratuit)
+-- Manhunt GPS - Schéma PostgreSQL, RPC sécurisées, RLS & Realtime (Supabase)
 -- À exécuter dans : Supabase Dashboard -> SQL Editor -> New query -> Run
 -- ============================================================================
 
@@ -52,8 +52,6 @@ CREATE TABLE IF NOT EXISTS public.matches (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Optimisation des index sur matches :
--- session_code possède déjà un index UNIQUE automatique -> suppression de l'index redondant.
 DROP INDEX IF EXISTS public.idx_matches_session_code;
 DROP INDEX IF EXISTS public.idx_matches_status;
 CREATE INDEX IF NOT EXISTS idx_matches_status_updated_at ON public.matches (status, updated_at);
@@ -96,7 +94,6 @@ CREATE INDEX IF NOT EXISTS idx_match_players_match_role ON public.match_players 
 CREATE INDEX IF NOT EXISTS idx_match_players_match_updated ON public.match_players (match_id, updated_at);
 
 -- 4. L'historique détaillé des matchs est stocké localement sur chaque appareil (10 derniers max).
--- On supprime l'ancienne table serveur match_history pour économiser le stockage du Free Plan Supabase.
 DROP TABLE IF EXISTS public.match_history CASCADE;
 
 -- 5. Table de gestion des mises à jour de l'application (1 ligne active pour Android)
@@ -122,10 +119,34 @@ INSERT INTO public.app_releases (
 ) ON CONFLICT (id) DO NOTHING;
 
 -- ============================================================================
--- RPC Serveur 0 : Enregistrement / synchronisation unique par joueur (anti-doublon)
--- - Utilise l'identifiant unique persistant (p_player_id) comme clé primaire.
--- - Si le joueur existe déjà et que l'app envoie un pseudo par défaut (ex. réinstallation),
---   le serveur conserve et renvoie le pseudo + avatar déjà enregistrés.
+-- Utilitaire serveur : distance Haversine en mètres (vérification de zone)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.haversine_meters(
+    p_lat1 DOUBLE PRECISION,
+    p_lon1 DOUBLE PRECISION,
+    p_lat2 DOUBLE PRECISION,
+    p_lon2 DOUBLE PRECISION
+)
+RETURNS DOUBLE PRECISION
+LANGUAGE plpgsql
+IMMUTABLE
+AS $$
+DECLARE
+    v_r CONSTANT DOUBLE PRECISION := 6371000.0;
+    v_dlat DOUBLE PRECISION := RADIANS(p_lat2 - p_lat1);
+    v_dlon DOUBLE PRECISION := RADIANS(p_lon2 - p_lon1);
+    v_a DOUBLE PRECISION;
+BEGIN
+    v_a := SIN(v_dlat / 2.0) * SIN(v_dlat / 2.0)
+         + COS(RADIANS(p_lat1)) * COS(RADIANS(p_lat2))
+         * SIN(v_dlon / 2.0) * SIN(v_dlon / 2.0);
+    v_a := LEAST(1.0, GREATEST(0.0, v_a));
+    RETURN 2.0 * v_r * ASIN(SQRT(v_a));
+END;
+$$;
+
+-- ============================================================================
+-- RPC Serveur 0 : Enregistrement / synchronisation unique par joueur
 -- ============================================================================
 CREATE OR REPLACE FUNCTION public.register_or_sync_player(
     p_player_id UUID,
@@ -140,6 +161,11 @@ SET search_path = public
 AS $$
 DECLARE
     v_clean_callsign TEXT := LEFT(TRIM(COALESCE(p_callsign, '')), 24);
+    v_clean_avatar TEXT := CASE
+        WHEN p_avatar_data IS NULL THEN NULL
+        WHEN char_length(p_avatar_data) > 65536 THEN NULL
+        ELSE p_avatar_data
+    END;
     v_row public.players%ROWTYPE;
 BEGIN
     IF char_length(v_clean_callsign) = 0 THEN
@@ -147,7 +173,7 @@ BEGIN
     END IF;
 
     INSERT INTO public.players (id, callsign, avatar_data, updated_at)
-    VALUES (p_player_id, v_clean_callsign, p_avatar_data, NOW())
+    VALUES (p_player_id, v_clean_callsign, v_clean_avatar, NOW())
     ON CONFLICT (id) DO UPDATE SET
         callsign = CASE
             WHEN p_is_default_callsign THEN public.players.callsign
@@ -175,7 +201,7 @@ END;
 $$;
 
 -- ============================================================================
--- RPC Serveur 1 : Mise à jour atomique des stats globales du joueur (sans historique serveur)
+-- RPC Serveur 1 : Mise à jour atomique et bornée des stats globales du joueur
 -- ============================================================================
 DROP FUNCTION IF EXISTS public.record_match_result(UUID, TEXT, UUID, TEXT, TEXT, TEXT, BOOLEAN, INTEGER, DOUBLE PRECISION, INTEGER, INTEGER, INTEGER, INTEGER, DOUBLE PRECISION);
 CREATE OR REPLACE FUNCTION public.record_match_result(
@@ -191,33 +217,36 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
+DECLARE
+    v_clean_callsign TEXT := COALESCE(NULLIF(LEFT(TRIM(COALESCE(p_callsign, '')), 24), ''), 'Agent');
+    v_safe_score INTEGER := LEAST(GREATEST(0, COALESCE(p_score_earned, 0)), 2500);
+    v_safe_captures INTEGER := LEAST(GREATEST(0, COALESCE(p_captures_count, 0)), 50);
+    v_safe_evasions INTEGER := LEAST(GREATEST(0, COALESCE(p_evasions_count, 0)), 100);
 BEGIN
     INSERT INTO public.players (id, callsign, total_points, wins, matches_played, captures, evasions, updated_at)
     VALUES (
         p_player_id,
-        LEFT(TRIM(COALESCE(p_callsign, 'Agent')), 24),
-        GREATEST(0, p_score_earned),
-        CASE WHEN p_player_won THEN 1 ELSE 0 END,
+        v_clean_callsign,
+        v_safe_score,
+        CASE WHEN COALESCE(p_player_won, FALSE) THEN 1 ELSE 0 END,
         1,
-        GREATEST(0, p_captures_count),
-        GREATEST(0, p_evasions_count),
+        v_safe_captures,
+        v_safe_evasions,
         NOW()
     )
     ON CONFLICT (id) DO UPDATE SET
         callsign = EXCLUDED.callsign,
-        total_points = public.players.total_points + GREATEST(0, p_score_earned),
-        wins = public.players.wins + CASE WHEN p_player_won THEN 1 ELSE 0 END,
+        total_points = public.players.total_points + v_safe_score,
+        wins = public.players.wins + CASE WHEN COALESCE(p_player_won, FALSE) THEN 1 ELSE 0 END,
         matches_played = public.players.matches_played + 1,
-        captures = public.players.captures + GREATEST(0, p_captures_count),
-        evasions = public.players.evasions + GREATEST(0, p_evasions_count),
+        captures = public.players.captures + v_safe_captures,
+        evasions = public.players.evasions + v_safe_evasions,
         updated_at = NOW();
 END;
 $$;
 
 -- ============================================================================
--- RPC Serveur 1b : Fermeture immédiate d'une session si plus aucun joueur n'est présent
--- + Trigger automatique AFTER DELETE sur match_players
--- + Nettoyage optimisé des sessions vides / expirées (Free Plan)
+-- RPC Serveur 1b : Fermeture automatique des sessions vides & nettoyage
 -- ============================================================================
 CREATE OR REPLACE FUNCTION public.close_match_if_empty(
     p_match_id UUID
@@ -287,7 +316,400 @@ END;
 $$;
 
 -- ============================================================================
--- RPC Serveur 2 : Capture à tout moment par code secret à 4 chiffres (sans proximité)
+-- RPC Serveur 1c : Création / mise à jour sécurisée du salon par l'hôte
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.upsert_host_match(
+    p_host_player_id UUID,
+    p_session_code TEXT,
+    p_host_callsign TEXT,
+    p_host_avatar_data TEXT,
+    p_host_role TEXT,
+    p_arena_name TEXT,
+    p_center_lat DOUBLE PRECISION,
+    p_center_lon DOUBLE PRECISION,
+    p_boundary_mode TEXT,
+    p_initial_radius_meters DOUBLE PRECISION,
+    p_boundary_polygon JSONB,
+    p_duration_seconds INTEGER,
+    p_head_start_seconds INTEGER,
+    p_ping_interval_seconds INTEGER,
+    p_shrinking_zone_enabled BOOLEAN,
+    p_storm_shrink_mode TEXT,
+    p_storm_wave_interval_seconds INTEGER,
+    p_storm_shrink_percent INTEGER,
+    p_storm_min_radius_meters DOUBLE PRECISION,
+    p_captured_becomes_hunter BOOLEAN
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_code TEXT := UPPER(TRIM(COALESCE(p_session_code, '')));
+    v_callsign TEXT := COALESCE(NULLIF(LEFT(TRIM(COALESCE(p_host_callsign, '')), 24), ''), 'Hôte');
+    v_role TEXT := CASE WHEN p_host_role IN ('HUNTER', 'RUNNER') THEN p_host_role ELSE 'HUNTER' END;
+    v_mode TEXT := CASE WHEN p_boundary_mode IN ('NONE', 'CIRCLE', 'POLYGON') THEN p_boundary_mode ELSE 'NONE' END;
+    v_storm_mode TEXT := CASE WHEN p_storm_shrink_mode IN ('WAVES', 'CONTINUOUS') THEN p_storm_shrink_mode ELSE 'WAVES' END;
+    v_existing public.matches%ROWTYPE;
+    v_match_id UUID;
+BEGIN
+    IF v_code !~ '^[A-Z0-9-]{4,12}$' THEN
+        RAISE EXCEPTION 'Code de salon invalide.';
+    END IF;
+    IF p_center_lat IS NULL OR p_center_lon IS NULL
+       OR p_center_lat < -90 OR p_center_lat > 90
+       OR p_center_lon < -180 OR p_center_lon > 180 THEN
+        RAISE EXCEPTION 'Coordonnées de centre invalides.';
+    END IF;
+
+    PERFORM public.register_or_sync_player(p_host_player_id, v_callsign, p_host_avatar_data, FALSE);
+    PERFORM public.cleanup_stale_matches();
+
+    SELECT * INTO v_existing FROM public.matches WHERE session_code = v_code FOR UPDATE;
+    IF FOUND THEN
+        IF v_existing.host_player_id <> p_host_player_id THEN
+            RAISE EXCEPTION 'Ce code de salon appartient déjà à un autre hôte.';
+        END IF;
+        UPDATE public.matches
+        SET host_callsign = v_callsign,
+            arena_name = LEFT(COALESCE(NULLIF(TRIM(p_arena_name), ''), 'Secteur libre'), 60),
+            center_lat = p_center_lat,
+            center_lon = p_center_lon,
+            boundary_mode = v_mode,
+            initial_radius_meters = LEAST(GREATEST(50.0, COALESCE(p_initial_radius_meters, 500.0)), 10000.0),
+            boundary_polygon = COALESCE(p_boundary_polygon, '[]'::jsonb),
+            duration_seconds = LEAST(GREATEST(60, COALESCE(p_duration_seconds, 600)), 7200),
+            head_start_seconds = LEAST(GREATEST(0, COALESCE(p_head_start_seconds, 20)), 300),
+            ping_interval_seconds = LEAST(GREATEST(10, COALESCE(p_ping_interval_seconds, 30)), 300),
+            shrinking_zone_enabled = COALESCE(p_shrinking_zone_enabled, FALSE),
+            storm_shrink_mode = v_storm_mode,
+            storm_wave_interval_seconds = LEAST(GREATEST(30, COALESCE(p_storm_wave_interval_seconds, 120)), 300),
+            storm_shrink_percent = LEAST(GREATEST(5, COALESCE(p_storm_shrink_percent, 15)), 30),
+            storm_min_radius_meters = LEAST(GREATEST(30.0, COALESCE(p_storm_min_radius_meters, 100.0)), 5000.0),
+            captured_becomes_hunter = COALESCE(p_captured_becomes_hunter, FALSE),
+            updated_at = NOW()
+        WHERE id = v_existing.id
+        RETURNING id INTO v_match_id;
+    ELSE
+        INSERT INTO public.matches (
+            session_code, host_player_id, host_callsign, arena_name, status,
+            center_lat, center_lon, boundary_mode, initial_radius_meters, boundary_polygon,
+            duration_seconds, head_start_seconds, ping_interval_seconds,
+            shrinking_zone_enabled, storm_shrink_mode, storm_wave_interval_seconds,
+            storm_shrink_percent, storm_min_radius_meters, captured_becomes_hunter, updated_at
+        ) VALUES (
+            v_code, p_host_player_id, v_callsign,
+            LEFT(COALESCE(NULLIF(TRIM(p_arena_name), ''), 'Secteur libre'), 60),
+            'LOBBY', p_center_lat, p_center_lon, v_mode,
+            LEAST(GREATEST(50.0, COALESCE(p_initial_radius_meters, 500.0)), 10000.0),
+            COALESCE(p_boundary_polygon, '[]'::jsonb),
+            LEAST(GREATEST(60, COALESCE(p_duration_seconds, 600)), 7200),
+            LEAST(GREATEST(0, COALESCE(p_head_start_seconds, 20)), 300),
+            LEAST(GREATEST(10, COALESCE(p_ping_interval_seconds, 30)), 300),
+            COALESCE(p_shrinking_zone_enabled, FALSE),
+            v_storm_mode,
+            LEAST(GREATEST(30, COALESCE(p_storm_wave_interval_seconds, 120)), 300),
+            LEAST(GREATEST(5, COALESCE(p_storm_shrink_percent, 15)), 30),
+            LEAST(GREATEST(30.0, COALESCE(p_storm_min_radius_meters, 100.0)), 5000.0),
+            COALESCE(p_captured_becomes_hunter, FALSE),
+            NOW()
+        )
+        RETURNING id INTO v_match_id;
+    END IF;
+
+    INSERT INTO public.match_players (
+        match_id, player_id, callsign, avatar_data, role, is_human, is_host, is_ready, lat, lon, updated_at
+    ) VALUES (
+        v_match_id, p_host_player_id::text, v_callsign, p_host_avatar_data, v_role, TRUE, TRUE, TRUE,
+        p_center_lat, p_center_lon, NOW()
+    )
+    ON CONFLICT (match_id, player_id) DO UPDATE SET
+        callsign = EXCLUDED.callsign,
+        avatar_data = EXCLUDED.avatar_data,
+        role = EXCLUDED.role,
+        is_host = TRUE,
+        is_ready = TRUE,
+        updated_at = NOW();
+
+    RETURN public.get_match_state(v_match_id, p_host_player_id::text);
+END;
+$$;
+
+-- ============================================================================
+-- RPC Serveur 1d : Rejoindre un salon par code (préserve is_host, role, is_ready)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.join_match_by_code(
+    p_session_code TEXT,
+    p_player_id UUID,
+    p_callsign TEXT,
+    p_avatar_data TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_code TEXT := UPPER(TRIM(COALESCE(p_session_code, '')));
+    v_callsign TEXT := COALESCE(NULLIF(LEFT(TRIM(COALESCE(p_callsign, '')), 24), ''), 'Agent');
+    v_match public.matches%ROWTYPE;
+    v_existing public.match_players%ROWTYPE;
+    v_is_host BOOLEAN;
+BEGIN
+    PERFORM public.register_or_sync_player(p_player_id, v_callsign, p_avatar_data, FALSE);
+
+    SELECT * INTO v_match FROM public.matches WHERE session_code = v_code FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Aucun salon trouvé pour ce code (%).', v_code;
+    END IF;
+    IF v_match.status IN ('FINISHED', 'ABORTED') THEN
+        RAISE EXCEPTION 'Cette partie est déjà terminée.';
+    END IF;
+
+    SELECT * INTO v_existing
+    FROM public.match_players
+    WHERE match_id = v_match.id AND player_id = p_player_id::text;
+
+    IF v_match.status <> 'LOBBY' AND NOT FOUND THEN
+        RAISE EXCEPTION 'La partie a déjà commencé.';
+    END IF;
+
+    v_is_host := (v_match.host_player_id = p_player_id) OR COALESCE(v_existing.is_host, FALSE);
+
+    INSERT INTO public.match_players (
+        match_id, player_id, callsign, avatar_data, role, is_human, is_host, is_ready, lat, lon, updated_at
+    ) VALUES (
+        v_match.id,
+        p_player_id::text,
+        v_callsign,
+        p_avatar_data,
+        COALESCE(v_existing.role, 'RUNNER'),
+        TRUE,
+        v_is_host,
+        CASE WHEN v_is_host THEN TRUE ELSE COALESCE(v_existing.is_ready, FALSE) END,
+        v_match.center_lat,
+        v_match.center_lon,
+        NOW()
+    )
+    ON CONFLICT (match_id, player_id) DO UPDATE SET
+        callsign = EXCLUDED.callsign,
+        avatar_data = EXCLUDED.avatar_data,
+        is_host = v_is_host,
+        is_ready = CASE WHEN v_is_host THEN TRUE ELSE public.match_players.is_ready END,
+        updated_at = NOW();
+
+    RETURN public.get_match_state(v_match.id, p_player_id::text);
+END;
+$$;
+
+-- ============================================================================
+-- RPC Serveur 1e : Rôle, statut prêt et expulsion dans le salon (avec contrôle hôte)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.update_lobby_player_role(
+    p_match_id UUID,
+    p_actor_player_id TEXT,
+    p_target_player_id TEXT,
+    p_role TEXT
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_match public.matches%ROWTYPE;
+BEGIN
+    IF p_role NOT IN ('HUNTER', 'RUNNER') THEN
+        RAISE EXCEPTION 'Rôle invalide.';
+    END IF;
+
+    SELECT * INTO v_match FROM public.matches WHERE id = p_match_id;
+    IF NOT FOUND OR v_match.status <> 'LOBBY' THEN
+        RETURN;
+    END IF;
+
+    IF v_match.host_player_id::text <> p_actor_player_id AND p_actor_player_id <> p_target_player_id THEN
+        RAISE EXCEPTION 'Seul l''hôte peut modifier le rôle d''un autre joueur.';
+    END IF;
+
+    UPDATE public.match_players
+    SET role = p_role, updated_at = NOW()
+    WHERE match_id = p_match_id AND player_id = p_target_player_id;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.update_player_ready(
+    p_match_id UUID,
+    p_player_id TEXT,
+    p_is_ready BOOLEAN
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    UPDATE public.match_players mp
+    SET is_ready = CASE WHEN mp.is_host THEN TRUE ELSE COALESCE(p_is_ready, FALSE) END,
+        updated_at = NOW()
+    FROM public.matches m
+    WHERE mp.match_id = m.id
+      AND mp.match_id = p_match_id
+      AND mp.player_id = p_player_id
+      AND m.status = 'LOBBY';
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.remove_lobby_player(
+    p_match_id UUID,
+    p_actor_player_id TEXT,
+    p_target_player_id TEXT
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_match public.matches%ROWTYPE;
+BEGIN
+    SELECT * INTO v_match FROM public.matches WHERE id = p_match_id;
+    IF NOT FOUND THEN
+        RETURN;
+    END IF;
+
+    IF v_match.host_player_id::text <> p_actor_player_id AND p_actor_player_id <> p_target_player_id THEN
+        RAISE EXCEPTION 'Action réservée à l''hôte du salon.';
+    END IF;
+
+    DELETE FROM public.match_players
+    WHERE match_id = p_match_id
+      AND player_id = p_target_player_id
+      AND (is_host = FALSE OR p_actor_player_id = p_target_player_id);
+END;
+$$;
+
+-- ============================================================================
+-- RPC Serveur 1f : Mise à jour position GPS sécurisée + vérification zone cercle
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.push_player_position(
+    p_match_id UUID,
+    p_player_id TEXT,
+    p_lat DOUBLE PRECISION,
+    p_lon DOUBLE PRECISION,
+    p_bearing_deg DOUBLE PRECISION,
+    p_accuracy_meters REAL,
+    p_out_of_zone BOOLEAN
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_match public.matches%ROWTYPE;
+    v_player public.match_players%ROWTYPE;
+    v_effective_ooz BOOLEAN := FALSE;
+    v_dist DOUBLE PRECISION;
+BEGIN
+    IF p_lat IS NULL OR p_lon IS NULL
+       OR p_lat < -90 OR p_lat > 90
+       OR p_lon < -180 OR p_lon > 180 THEN
+        RETURN;
+    END IF;
+
+    SELECT * INTO v_match FROM public.matches WHERE id = p_match_id;
+    IF NOT FOUND OR v_match.status NOT IN ('PREPARATION', 'HUNTING') THEN
+        RETURN;
+    END IF;
+
+    SELECT * INTO v_player
+    FROM public.match_players
+    WHERE match_id = p_match_id AND player_id = p_player_id;
+    IF NOT FOUND THEN
+        RETURN;
+    END IF;
+
+    IF v_player.role = 'RUNNER' AND NOT v_player.captured THEN
+        v_effective_ooz := COALESCE(p_out_of_zone, FALSE);
+        IF v_match.boundary_mode = 'CIRCLE' AND NOT v_match.shrinking_zone_enabled THEN
+            v_dist := public.haversine_meters(v_match.center_lat, v_match.center_lon, p_lat, p_lon);
+            v_effective_ooz := v_dist > (v_match.initial_radius_meters + 4.0);
+        END IF;
+    END IF;
+
+    UPDATE public.match_players
+    SET lat = p_lat,
+        lon = p_lon,
+        bearing_deg = COALESCE(p_bearing_deg, 0.0),
+        accuracy_meters = LEAST(GREATEST(0.0, COALESCE(p_accuracy_meters, 0.0)), 5000.0),
+        out_of_zone = v_effective_ooz,
+        updated_at = NOW()
+    WHERE match_id = p_match_id AND player_id = p_player_id;
+END;
+$$;
+
+-- ============================================================================
+-- RPC Serveur 1g : Transition de phase & fin de partie contrôlées côté serveur
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.update_match_phase(
+    p_match_id UUID,
+    p_actor_player_id TEXT,
+    p_status TEXT
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    IF p_status NOT IN ('PREPARATION', 'HUNTING') THEN
+        RETURN;
+    END IF;
+
+    UPDATE public.matches
+    SET status = p_status,
+        updated_at = NOW()
+    WHERE id = p_match_id
+      AND host_player_id::text = p_actor_player_id
+      AND status IN ('PREPARATION', 'HUNTING');
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.finish_match_on_server(
+    p_match_id UUID,
+    p_actor_player_id TEXT,
+    p_outcome TEXT
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+    IF p_outcome NOT IN ('HUNTERS_WIN', 'RUNNERS_WIN', 'ABORTED') THEN
+        RAISE EXCEPTION 'Issue de partie invalide.';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM public.match_players
+        WHERE match_id = p_match_id AND player_id = p_actor_player_id
+    ) THEN
+        RAISE EXCEPTION 'Seul un participant peut clôturer la partie.';
+    END IF;
+
+    UPDATE public.matches
+    SET status = 'FINISHED',
+        outcome = p_outcome,
+        updated_at = NOW()
+    WHERE id = p_match_id
+      AND status IN ('PREPARATION', 'HUNTING');
+END;
+$$;
+
+-- ============================================================================
+-- RPC Serveur 2 : Capture à tout moment par code secret à 4 chiffres
 -- ============================================================================
 CREATE OR REPLACE FUNCTION public.submit_capture_by_code(
     p_match_id UUID,
@@ -304,7 +726,12 @@ DECLARE
     v_hunter public.match_players%ROWTYPE;
     v_target public.match_players%ROWTYPE;
     v_remaining_runners INTEGER;
+    v_clean_code TEXT := TRIM(COALESCE(p_secret_code, ''));
 BEGIN
+    IF v_clean_code !~ '^[0-9]{4}$' THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'Le code secret doit contenir exactement 4 chiffres.');
+    END IF;
+
     SELECT * INTO v_match FROM public.matches WHERE id = p_match_id FOR UPDATE;
     IF NOT FOUND THEN
         RETURN jsonb_build_object('ok', false, 'error', 'Partie introuvable sur le serveur.');
@@ -327,9 +754,11 @@ BEGIN
 
     SELECT * INTO v_target FROM public.match_players
     WHERE match_id = p_match_id
+      AND player_id <> p_hunter_player_id
       AND role = 'RUNNER'
       AND captured = FALSE
-      AND secret_code = p_secret_code
+      AND secret_code <> ''
+      AND secret_code = v_clean_code
     LIMIT 1
     FOR UPDATE;
 
@@ -352,6 +781,7 @@ BEGIN
         UPDATE public.match_players
         SET captured = TRUE,
             out_of_zone = FALSE,
+            secret_code = '',
             last_ping_lat = NULL,
             last_ping_lon = NULL,
             last_ping_at_sec = NULL,
@@ -389,7 +819,7 @@ END;
 $$;
 
 -- ============================================================================
--- RPC Serveur 3 : Actualisation des pings fuyards toutes les 30s (écrase les anciens pings)
+-- RPC Serveur 3 : Actualisation des pings fuyards toutes les N secondes
 -- ============================================================================
 CREATE OR REPLACE FUNCTION public.refresh_runner_pings(
     p_match_id UUID,
@@ -406,7 +836,7 @@ BEGIN
     UPDATE public.match_players
     SET last_ping_lat = lat,
         last_ping_lon = lon,
-        last_ping_at_sec = p_elapsed_sec,
+        last_ping_at_sec = GREATEST(0, COALESCE(p_elapsed_sec, 0)),
         updated_at = NOW()
     WHERE match_id = p_match_id AND role = 'RUNNER' AND captured = FALSE;
 
@@ -421,10 +851,10 @@ END;
 $$;
 
 -- ============================================================================
--- RPC Serveur 4 : Filtrage de visibilité côté serveur
--- - Les fuyards ne reçoivent JAMAIS les positions des chasseurs.
--- - Les chasseurs ne reçoivent les coordonnées temps réel d'un fuyard que s'il est hors zone,
---   sinon uniquement son dernier ping périodique (30s) et jamais son code secret.
+-- RPC Serveur 4 : Filtrage strict de visibilité côté serveur (anti-triche)
+-- - Refuse tout lecteur inconnu hors LOBBY (corrige la fuite v_viewer_role IS NULL).
+-- - Masque lat, lon, bearing_deg et accuracy_meters quand le joueur est caché.
+-- - Expose le roster complet sans positions ni codes sur FINISHED / ABORTED.
 -- ============================================================================
 DROP FUNCTION IF EXISTS public.get_visible_match_players(UUID, TEXT);
 CREATE OR REPLACE FUNCTION public.get_visible_match_players(
@@ -462,9 +892,18 @@ BEGIN
     FROM public.matches m
     WHERE m.id = p_match_id;
 
+    IF v_match_status IS NULL THEN
+        RETURN;
+    END IF;
+
     SELECT mp.role INTO v_viewer_role
     FROM public.match_players mp
     WHERE mp.match_id = p_match_id AND mp.player_id = p_viewer_player_id;
+
+    -- Sécurité : un non-participant ne peut jamais lire les données d'une partie en cours ou terminée
+    IF v_viewer_role IS NULL AND v_match_status <> 'LOBBY' THEN
+        RETURN;
+    END IF;
 
     RETURN QUERY
     SELECT
@@ -475,34 +914,65 @@ BEGIN
         mp.is_human,
         mp.is_host,
         mp.is_ready,
-        CASE WHEN mp.player_id = p_viewer_player_id THEN mp.secret_code ELSE '' END AS secret_code,
-        mp.captured,
-        CASE WHEN mp.role = 'RUNNER' AND NOT mp.captured THEN mp.out_of_zone ELSE FALSE END AS out_of_zone,
         CASE
+            WHEN mp.player_id = p_viewer_player_id AND v_match_status IN ('PREPARATION', 'HUNTING')
+                THEN mp.secret_code
+            ELSE ''
+        END AS secret_code,
+        mp.captured,
+        CASE
+            WHEN v_match_status IN ('PREPARATION', 'HUNTING') AND mp.role = 'RUNNER' AND NOT mp.captured
+                THEN mp.out_of_zone
+            ELSE FALSE
+        END AS out_of_zone,
+        CASE
+            WHEN v_match_status IN ('LOBBY', 'FINISHED', 'ABORTED') THEN 0.0
             WHEN mp.player_id = p_viewer_player_id THEN mp.lat
-            WHEN v_match_status = 'LOBBY' THEN 0.0
             WHEN v_viewer_role = 'RUNNER' AND mp.role = 'RUNNER' THEN mp.lat
             WHEN v_viewer_role = 'HUNTER' AND (mp.role = 'HUNTER' OR (mp.role = 'RUNNER' AND NOT mp.captured AND mp.out_of_zone)) THEN mp.lat
             ELSE 0.0
         END AS lat,
         CASE
+            WHEN v_match_status IN ('LOBBY', 'FINISHED', 'ABORTED') THEN 0.0
             WHEN mp.player_id = p_viewer_player_id THEN mp.lon
-            WHEN v_match_status = 'LOBBY' THEN 0.0
             WHEN v_viewer_role = 'RUNNER' AND mp.role = 'RUNNER' THEN mp.lon
             WHEN v_viewer_role = 'HUNTER' AND (mp.role = 'HUNTER' OR (mp.role = 'RUNNER' AND NOT mp.captured AND mp.out_of_zone)) THEN mp.lon
             ELSE 0.0
         END AS lon,
-        mp.bearing_deg,
-        mp.accuracy_meters,
-        CASE WHEN v_viewer_role = 'HUNTER' AND mp.role = 'RUNNER' AND NOT mp.captured THEN mp.last_ping_lat ELSE NULL END AS last_ping_lat,
-        CASE WHEN v_viewer_role = 'HUNTER' AND mp.role = 'RUNNER' AND NOT mp.captured THEN mp.last_ping_lon ELSE NULL END AS last_ping_lon,
-        CASE WHEN v_viewer_role = 'HUNTER' AND mp.role = 'RUNNER' AND NOT mp.captured THEN mp.last_ping_at_sec ELSE NULL END AS last_ping_at_sec
+        CASE
+            WHEN v_match_status IN ('LOBBY', 'FINISHED', 'ABORTED') THEN 0.0
+            WHEN mp.player_id = p_viewer_player_id THEN mp.bearing_deg
+            WHEN v_viewer_role = 'RUNNER' AND mp.role = 'RUNNER' THEN mp.bearing_deg
+            WHEN v_viewer_role = 'HUNTER' AND (mp.role = 'HUNTER' OR (mp.role = 'RUNNER' AND NOT mp.captured AND mp.out_of_zone)) THEN mp.bearing_deg
+            ELSE 0.0
+        END AS bearing_deg,
+        CASE
+            WHEN v_match_status IN ('LOBBY', 'FINISHED', 'ABORTED') THEN 0.0::REAL
+            WHEN mp.player_id = p_viewer_player_id THEN mp.accuracy_meters
+            WHEN v_viewer_role = 'RUNNER' AND mp.role = 'RUNNER' THEN mp.accuracy_meters
+            WHEN v_viewer_role = 'HUNTER' AND (mp.role = 'HUNTER' OR (mp.role = 'RUNNER' AND NOT mp.captured AND mp.out_of_zone)) THEN mp.accuracy_meters
+            ELSE 0.0::REAL
+        END AS accuracy_meters,
+        CASE
+            WHEN v_match_status IN ('PREPARATION', 'HUNTING') AND v_viewer_role = 'HUNTER' AND mp.role = 'RUNNER' AND NOT mp.captured
+                THEN mp.last_ping_lat
+            ELSE NULL
+        END AS last_ping_lat,
+        CASE
+            WHEN v_match_status IN ('PREPARATION', 'HUNTING') AND v_viewer_role = 'HUNTER' AND mp.role = 'RUNNER' AND NOT mp.captured
+                THEN mp.last_ping_lon
+            ELSE NULL
+        END AS last_ping_lon,
+        CASE
+            WHEN v_match_status IN ('PREPARATION', 'HUNTING') AND v_viewer_role = 'HUNTER' AND mp.role = 'RUNNER' AND NOT mp.captured
+                THEN mp.last_ping_at_sec
+            ELSE NULL
+        END AS last_ping_at_sec
     FROM public.match_players mp
     WHERE mp.match_id = p_match_id
       AND (
-          v_match_status = 'LOBBY'
+          v_match_status IN ('LOBBY', 'FINISHED', 'ABORTED')
           OR mp.player_id = p_viewer_player_id
-          OR v_viewer_role IS NULL
           OR v_viewer_role = 'HUNTER'
           OR (v_viewer_role = 'RUNNER' AND mp.role = 'RUNNER')
       );
@@ -541,7 +1011,6 @@ BEGIN
     DELETE FROM public.match_players
     WHERE match_id = p_match_id AND player_id = p_player_id;
 
-    -- Vérifie s'il reste encore au moins un joueur dans la session (quel que soit son statut)
     SELECT COUNT(*) INTO v_remaining
     FROM public.match_players
     WHERE match_id = p_match_id;
@@ -603,58 +1072,15 @@ END;
 $$;
 
 -- ============================================================================
--- Row Level Security (RLS) & Realtime Publication
+-- RPC Serveur 6 : Lancement atomique et sécurisé par l'hôte (horloge serveur)
 -- ============================================================================
-ALTER TABLE public.players ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.matches ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.match_players ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.app_releases ENABLE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS "players_public_read" ON public.players;
-CREATE POLICY "players_public_read" ON public.players FOR SELECT TO anon, authenticated USING (true);
-DROP POLICY IF EXISTS "players_public_insert" ON public.players;
-CREATE POLICY "players_public_insert" ON public.players FOR INSERT TO anon, authenticated WITH CHECK (true);
-DROP POLICY IF EXISTS "players_public_update" ON public.players;
-CREATE POLICY "players_public_update" ON public.players FOR UPDATE TO anon, authenticated USING (true) WITH CHECK (true);
-
-DROP POLICY IF EXISTS "matches_public_all" ON public.matches;
-CREATE POLICY "matches_public_all" ON public.matches FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
-
-DROP POLICY IF EXISTS "match_players_public_all" ON public.match_players;
-CREATE POLICY "match_players_public_all" ON public.match_players FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
-
-DROP POLICY IF EXISTS "app_releases_public_read" ON public.app_releases;
-CREATE POLICY "app_releases_public_read" ON public.app_releases FOR SELECT TO anon, authenticated USING (true);
-
-GRANT USAGE ON SCHEMA public TO anon, authenticated;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.players TO anon, authenticated;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.matches TO anon, authenticated;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.match_players TO anon, authenticated;
-GRANT SELECT ON TABLE public.app_releases TO anon, authenticated;
-
--- Bucket public Supabase Storage pour héberger les fichiers APK
-DO $$
-BEGIN
-    INSERT INTO storage.buckets (id, name, public)
-    VALUES ('app-releases', 'app-releases', TRUE)
-    ON CONFLICT (id) DO UPDATE SET public = TRUE;
-
-    DROP POLICY IF EXISTS "app_releases_storage_public_read" ON storage.objects;
-    CREATE POLICY "app_releases_storage_public_read"
-        ON storage.objects FOR SELECT
-        TO anon, authenticated
-        USING (bucket_id = 'app-releases');
-EXCEPTION
-    WHEN insufficient_privilege THEN
-        RAISE NOTICE 'Créez manuellement le bucket public app-releases dans Supabase Storage si nécessaire.';
-END $$;
-
--- ============================================================================
--- RPC Serveur 6 : Lancement synchronisé avec horloge serveur (started_at = NOW())
--- ============================================================================
+DROP FUNCTION IF EXISTS public.start_match_on_server(UUID, TEXT);
 CREATE OR REPLACE FUNCTION public.start_match_on_server(
     p_match_id UUID,
-    p_status TEXT
+    p_status TEXT,
+    p_host_player_id UUID DEFAULT NULL,
+    p_match_config JSONB DEFAULT NULL,
+    p_agents JSONB DEFAULT NULL
 )
 RETURNS TIMESTAMPTZ
 LANGUAGE plpgsql
@@ -663,15 +1089,76 @@ SET search_path = public
 AS $$
 DECLARE
     v_now TIMESTAMPTZ := NOW();
+    v_match public.matches%ROWTYPE;
+    v_agent JSONB;
+    v_role TEXT;
 BEGIN
-    UPDATE public.match_players
-    SET captured = FALSE,
-        out_of_zone = FALSE,
-        last_ping_lat = NULL,
-        last_ping_lon = NULL,
-        last_ping_at_sec = NULL,
-        updated_at = v_now
-    WHERE match_id = p_match_id;
+    IF p_status NOT IN ('PREPARATION', 'HUNTING') THEN
+        RAISE EXCEPTION 'Statut de démarrage invalide.';
+    END IF;
+
+    SELECT * INTO v_match FROM public.matches WHERE id = p_match_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Salon introuvable.';
+    END IF;
+
+    IF p_host_player_id IS NOT NULL AND v_match.host_player_id <> p_host_player_id THEN
+        RAISE EXCEPTION 'Seul l''hôte peut lancer la partie.';
+    END IF;
+
+    IF p_agents IS NOT NULL AND jsonb_typeof(p_agents) = 'array' THEN
+        FOR v_agent IN SELECT * FROM jsonb_array_elements(p_agents)
+        LOOP
+            v_role := CASE
+                WHEN (v_agent->>'role') IN ('HUNTER', 'RUNNER') THEN v_agent->>'role'
+                ELSE 'RUNNER'
+            END;
+            INSERT INTO public.match_players (
+                match_id, player_id, callsign, avatar_data, role,
+                is_human, is_host, is_ready, secret_code, captured, out_of_zone,
+                lat, lon, bearing_deg, last_ping_lat, last_ping_lon, last_ping_at_sec, updated_at
+            ) VALUES (
+                p_match_id,
+                v_agent->>'player_id',
+                COALESCE(NULLIF(LEFT(TRIM(COALESCE(v_agent->>'callsign', '')), 24), ''), 'Agent'),
+                NULLIF(v_agent->>'avatar_data', ''),
+                v_role,
+                TRUE,
+                (v_agent->>'player_id') = v_match.host_player_id::text,
+                TRUE,
+                CASE WHEN v_role = 'RUNNER' THEN LEFT(COALESCE(v_agent->>'secret_code', ''), 4) ELSE '' END,
+                FALSE,
+                FALSE,
+                COALESCE((v_agent->>'lat')::DOUBLE PRECISION, v_match.center_lat),
+                COALESCE((v_agent->>'lon')::DOUBLE PRECISION, v_match.center_lon),
+                COALESCE((v_agent->>'bearing_deg')::DOUBLE PRECISION, 0.0),
+                NULL, NULL, NULL, v_now
+            )
+            ON CONFLICT (match_id, player_id) DO UPDATE SET
+                callsign = EXCLUDED.callsign,
+                avatar_data = COALESCE(EXCLUDED.avatar_data, public.match_players.avatar_data),
+                role = EXCLUDED.role,
+                secret_code = EXCLUDED.secret_code,
+                captured = FALSE,
+                out_of_zone = FALSE,
+                lat = EXCLUDED.lat,
+                lon = EXCLUDED.lon,
+                bearing_deg = EXCLUDED.bearing_deg,
+                last_ping_lat = NULL,
+                last_ping_lon = NULL,
+                last_ping_at_sec = NULL,
+                updated_at = v_now;
+        END LOOP;
+    ELSE
+        UPDATE public.match_players
+        SET captured = FALSE,
+            out_of_zone = FALSE,
+            last_ping_lat = NULL,
+            last_ping_lon = NULL,
+            last_ping_at_sec = NULL,
+            updated_at = v_now
+        WHERE match_id = p_match_id;
+    END IF;
 
     UPDATE public.matches
     SET status = p_status,
@@ -679,6 +1166,24 @@ BEGIN
         last_captured_player_id = NULL,
         started_at = v_now,
         last_ping_wave_at = v_now,
+        arena_name = COALESCE(NULLIF(TRIM(p_match_config->>'arena_name'), ''), arena_name),
+        center_lat = COALESCE((p_match_config->>'center_lat')::DOUBLE PRECISION, center_lat),
+        center_lon = COALESCE((p_match_config->>'center_lon')::DOUBLE PRECISION, center_lon),
+        boundary_mode = CASE
+            WHEN (p_match_config->>'boundary_mode') IN ('NONE', 'CIRCLE', 'POLYGON') THEN p_match_config->>'boundary_mode'
+            ELSE boundary_mode
+        END,
+        initial_radius_meters = COALESCE((p_match_config->>'initial_radius_meters')::DOUBLE PRECISION, initial_radius_meters),
+        boundary_polygon = COALESCE(p_match_config->'boundary_polygon', boundary_polygon),
+        duration_seconds = COALESCE((p_match_config->>'duration_seconds')::INTEGER, duration_seconds),
+        head_start_seconds = COALESCE((p_match_config->>'head_start_seconds')::INTEGER, head_start_seconds),
+        ping_interval_seconds = COALESCE((p_match_config->>'ping_interval_seconds')::INTEGER, ping_interval_seconds),
+        shrinking_zone_enabled = COALESCE((p_match_config->>'shrinking_zone_enabled')::BOOLEAN, shrinking_zone_enabled),
+        storm_shrink_mode = COALESCE(NULLIF(p_match_config->>'storm_shrink_mode', ''), storm_shrink_mode),
+        storm_wave_interval_seconds = COALESCE((p_match_config->>'storm_wave_interval_seconds')::INTEGER, storm_wave_interval_seconds),
+        storm_shrink_percent = COALESCE((p_match_config->>'storm_shrink_percent')::INTEGER, storm_shrink_percent),
+        storm_min_radius_meters = COALESCE((p_match_config->>'storm_min_radius_meters')::DOUBLE PRECISION, storm_min_radius_meters),
+        captured_becomes_hunter = COALESCE((p_match_config->>'captured_becomes_hunter')::BOOLEAN, captured_becomes_hunter),
         updated_at = v_now
     WHERE id = p_match_id;
 
@@ -689,17 +1194,30 @@ END;
 $$;
 
 -- ============================================================================
--- RPC Serveur 7 : Réouverture du salon après une partie (rejouer proprement)
+-- RPC Serveur 7 : Réouverture sécurisée du salon après une partie
 -- ============================================================================
+DROP FUNCTION IF EXISTS public.reopen_match_lobby(UUID);
 CREATE OR REPLACE FUNCTION public.reopen_match_lobby(
-    p_match_id UUID
+    p_match_id UUID,
+    p_actor_player_id TEXT DEFAULT NULL
 )
 RETURNS VOID
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
+DECLARE
+    v_match public.matches%ROWTYPE;
 BEGIN
+    SELECT * INTO v_match FROM public.matches WHERE id = p_match_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RETURN;
+    END IF;
+
+    IF p_actor_player_id IS NOT NULL AND v_match.host_player_id::text <> p_actor_player_id THEN
+        RAISE EXCEPTION 'Seul l''hôte peut rouvrir le salon.';
+    END IF;
+
     UPDATE public.match_players
     SET is_ready = is_host,
         captured = FALSE,
@@ -792,8 +1310,7 @@ END;
 $$;
 
 -- ============================================================================
--- RPC Serveur 9 : Snapshot atomique + horloge serveur synchronisée (zéro décalage)
--- Ferme automatiquement la session si plus aucun joueur n'est présent.
+-- RPC Serveur 9 : Snapshot atomique + horloge serveur synchronisée
 -- ============================================================================
 CREATE OR REPLACE FUNCTION public.get_match_state(
     p_match_id UUID,
@@ -845,10 +1362,51 @@ BEGIN
 END;
 $$;
 
+-- ============================================================================
+-- Row Level Security (RLS) durci — Zéro accès direct à match_players ni écriture ouverte
+-- ============================================================================
+ALTER TABLE public.players ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.matches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.match_players ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_releases ENABLE ROW LEVEL SECURITY;
+
+-- Suppression des anciennes politiques permissives
+DROP POLICY IF EXISTS "players_public_read" ON public.players;
+DROP POLICY IF EXISTS "players_public_insert" ON public.players;
+DROP POLICY IF EXISTS "players_public_update" ON public.players;
+DROP POLICY IF EXISTS "matches_public_all" ON public.matches;
+DROP POLICY IF EXISTS "matches_public_read" ON public.matches;
+DROP POLICY IF EXISTS "match_players_public_all" ON public.match_players;
+DROP POLICY IF EXISTS "app_releases_public_read" ON public.app_releases;
+
+-- Lecture seule sur players (classement), matches (statut/Realtime) et app_releases (MAJ)
+CREATE POLICY "players_public_read" ON public.players FOR SELECT TO anon, authenticated USING (true);
+CREATE POLICY "matches_public_read" ON public.matches FOR SELECT TO anon, authenticated USING (true);
+CREATE POLICY "app_releases_public_read" ON public.app_releases FOR SELECT TO anon, authenticated USING (true);
+-- Aucune politique ouverte sur public.match_players : accès exclusif via RPC SECURITY DEFINER !
+
+REVOKE ALL ON TABLE public.players FROM anon, authenticated;
+REVOKE ALL ON TABLE public.matches FROM anon, authenticated;
+REVOKE ALL ON TABLE public.match_players FROM anon, authenticated;
+REVOKE ALL ON TABLE public.app_releases FROM anon, authenticated;
+
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT SELECT ON TABLE public.players TO anon, authenticated;
+GRANT SELECT ON TABLE public.matches TO anon, authenticated;
+GRANT SELECT ON TABLE public.app_releases TO anon, authenticated;
+
 GRANT EXECUTE ON FUNCTION public.register_or_sync_player TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.record_match_result TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.close_match_if_empty TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.cleanup_stale_matches TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.upsert_host_match TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.join_match_by_code TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.update_lobby_player_role TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.update_player_ready TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.remove_lobby_player TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.push_player_position TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.update_match_phase TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.finish_match_on_server TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.submit_capture_by_code TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.refresh_runner_pings TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_visible_match_players TO anon, authenticated;
@@ -858,7 +1416,24 @@ GRANT EXECUTE ON FUNCTION public.reopen_match_lobby TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.leave_active_match TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_match_state TO anon, authenticated;
 
--- Activer Supabase Realtime sur matches et match_players
+-- Bucket public Supabase Storage pour héberger les fichiers APK
+DO $$
+BEGIN
+    INSERT INTO storage.buckets (id, name, public)
+    VALUES ('app-releases', 'app-releases', TRUE)
+    ON CONFLICT (id) DO UPDATE SET public = TRUE;
+
+    DROP POLICY IF EXISTS "app_releases_storage_public_read" ON storage.objects;
+    CREATE POLICY "app_releases_storage_public_read"
+        ON storage.objects FOR SELECT
+        TO anon, authenticated
+        USING (bucket_id = 'app-releases');
+EXCEPTION
+    WHEN insufficient_privilege THEN
+        RAISE NOTICE 'Créez manuellement le bucket public app-releases dans Supabase Storage si nécessaire.';
+END $$;
+
+-- Activer Supabase Realtime UNIQUEMENT sur public.matches (JAMAIS sur match_players !)
 DO $$
 BEGIN
     IF NOT EXISTS (
@@ -867,10 +1442,10 @@ BEGIN
     ) THEN
         ALTER PUBLICATION supabase_realtime ADD TABLE public.matches;
     END IF;
-    IF NOT EXISTS (
+    IF EXISTS (
         SELECT 1 FROM pg_publication_tables
         WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'match_players'
     ) THEN
-        ALTER PUBLICATION supabase_realtime ADD TABLE public.match_players;
+        ALTER PUBLICATION supabase_realtime DROP TABLE public.match_players;
     END IF;
 END $$;

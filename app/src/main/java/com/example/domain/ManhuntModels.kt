@@ -228,30 +228,45 @@ object MatchQrCodec {
         ).joinToString("|")
     }
 
+    private val sessionCodeRegex = Regex("^[A-Z0-9-]{4,12}$")
+    private const val MAX_QR_PAYLOAD_LENGTH = 4096
+    private const val MAX_POLYGON_VERTICES = 24
+
     fun decode(raw: String, joinerCallsign: String): MatchConfig? {
+        if (raw.length > MAX_QR_PAYLOAD_LENGTH) return null
         val trimmed = raw.trim()
         val parts = trimmed.split("|")
         if (parts.size >= 12 && (parts[0] == PREFIX || parts[0] == LEGACY_PREFIX)) {
-            val lat = parts[3].toDoubleOrNull() ?: return null
-            val lon = parts[4].toDoubleOrNull() ?: return null
+            val rawSessionCode = parts[1].trim().uppercase(Locale.US)
+            if (!sessionCodeRegex.matches(rawSessionCode)) return null
+
+            val lat = parts[3].toDoubleOrNull()?.takeIf { it.isFinite() && it in -90.0..90.0 } ?: return null
+            val lon = parts[4].toDoubleOrNull()?.takeIf { it.isFinite() && it in -180.0..180.0 } ?: return null
             val mode = PlayBoundaryMode.entries.firstOrNull { it.name == parts[5] } ?: PlayBoundaryMode.NONE
-            val radius = parts[6].toDoubleOrNull()?.coerceIn(100.0, 3000.0) ?: 500.0
+            val radius = parts[6].toDoubleOrNull()?.takeIf { it.isFinite() }?.coerceIn(100.0, 3000.0) ?: 500.0
             val duration = parts[7].toIntOrNull()?.coerceIn(120, 3600) ?: 600
             val ping = parts[8].toIntOrNull()?.coerceIn(10, 180) ?: 30
             val headStart = parts[9].toIntOrNull()?.coerceIn(0, 180) ?: 20
             val shrink = parts[10] == "1"
             val convert = parts[11] == "1"
             val poly = if (parts.size >= 13 && parts[12].isNotBlank()) {
-                parts[12].split(";").mapNotNull { pair ->
+                parts[12].split(";").take(MAX_POLYGON_VERTICES).mapNotNull { pair ->
                     val coords = pair.split(",")
                     val pLat = coords.getOrNull(0)?.toDoubleOrNull()
                     val pLon = coords.getOrNull(1)?.toDoubleOrNull()
-                    if (pLat != null && pLon != null) GeoPoint(pLat, pLon) else null
+                    if (pLat != null && pLon != null &&
+                        pLat.isFinite() && pLon.isFinite() &&
+                        pLat in -90.0..90.0 && pLon in -180.0..180.0
+                    ) {
+                        GeoPoint(pLat, pLon)
+                    } else {
+                        null
+                    }
                 }
             } else {
                 emptyList()
             }
-            val hostName = parts.getOrNull(13)?.takeIf { it.isNotBlank() } ?: "Hôte"
+            val hostName = parts.getOrNull(13)?.trim()?.take(24)?.takeIf { it.isNotBlank() } ?: "Hôte"
             val assignedRole = parts.getOrNull(14)?.let { r ->
                 PlayerRole.entries.firstOrNull { it.name == r }
             } ?: PlayerRole.RUNNER
@@ -263,7 +278,9 @@ object MatchQrCodec {
             } ?: StormShrinkMode.WAVES
             val stormWaveInterval = parts.getOrNull(17)?.toIntOrNull()?.coerceIn(30, 300) ?: 120
             val stormShrinkPercent = parts.getOrNull(18)?.toIntOrNull()?.coerceIn(5, 30) ?: 15
-            val stormMinRadius = parts.getOrNull(19)?.toDoubleOrNull()?.coerceIn(30.0, (radius - 25.0).coerceAtLeast(30.0)) ?: 100.0
+            val stormMinRadius = parts.getOrNull(19)?.toDoubleOrNull()
+                ?.takeIf { it.isFinite() }
+                ?.coerceIn(30.0, (radius - 25.0).coerceAtLeast(30.0)) ?: 100.0
 
             val finalCenter = if (mode == PlayBoundaryMode.POLYGON && poly.size >= 3) {
                 GeoUtils.polygonCentroid(poly)
@@ -277,8 +294,8 @@ object MatchQrCodec {
             val normalizedBoundaryMode = if (shrink) PlayBoundaryMode.CIRCLE else mode
             val normalizedConvert = if (shrink) false else convert
             return MatchConfig(
-                sessionCode = parts[1].ifBlank { "433454" },
-                arenaName = parts[2].ifBlank { "Salon QR" },
+                sessionCode = rawSessionCode,
+                arenaName = parts[2].trim().take(32).ifBlank { "Salon QR" },
                 center = finalCenter,
                 isHost = false,
                 hostCallsign = hostName,

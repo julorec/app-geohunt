@@ -221,7 +221,13 @@ private fun HomeIdentityTopBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .defaultMinSize(minHeight = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onRefreshServerSync)
+                .padding(vertical = 2.dp, horizontal = 2.dp)
+                .testTag("supabase_status_badge"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -244,13 +250,7 @@ private fun HomeIdentityTopBar(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 28.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onRefreshServerSync)
-                        .padding(vertical = 2.dp, horizontal = 2.dp)
-                        .testTag("supabase_status_badge")
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
                         imageVector = if (isConnected) Icons.Default.CloudDone else Icons.Default.CloudOff,

@@ -56,6 +56,8 @@ import com.example.ui.theme.HunterCrimson
 import com.example.ui.theme.HunterCrimsonContainer
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.RadarSlate
+import com.example.ui.theme.RankBronze
+import com.example.ui.theme.RankSilver
 import com.example.ui.theme.RunnerEmerald
 import com.example.ui.theme.RunnerEmeraldContainer
 import com.example.ui.theme.SurfaceBorder
@@ -84,13 +86,13 @@ fun LeaderboardAndHistoryScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                    .padding(horizontal = if (onBack != null) 8.dp else 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (onBack != null) {
-                        IconButton(onClick = onBack, modifier = Modifier.testTag("ranking_back_button")) {
+                        IconButton(onClick = onBack, modifier = Modifier.size(48.dp).testTag("ranking_back_button")) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Retour",
@@ -101,14 +103,14 @@ fun LeaderboardAndHistoryScreen(
                     }
                     Text(
                         text = "Classement",
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = if (onBack == null) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
                     )
                 }
 
                 if (selectedTab == 1 && history.isNotEmpty()) {
-                    IconButton(onClick = onClearHistory, modifier = Modifier.testTag("clear_history_button")) {
+                    IconButton(onClick = onClearHistory, modifier = Modifier.size(48.dp).testTag("clear_history_button")) {
                         Icon(Icons.Default.DeleteSweep, contentDescription = "Effacer l'historique", tint = TextMuted)
                     }
                 }
@@ -120,7 +122,7 @@ fun LeaderboardAndHistoryScreen(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp)
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
                     .border(1.dp, SurfaceBorder, RoundedCornerShape(16.dp))
             ) {
                 Row(modifier = Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -191,7 +193,7 @@ private fun LeaderboardTabContent(
 
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (currentUserEntry != null && currentUserRank != null) {
@@ -319,12 +321,38 @@ private fun LeaderboardTabContent(
             }
         }
 
+        if (leaderboard.isEmpty()) {
+            item {
+                Surface(
+                    color = RadarSlate,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, SurfaceBorder, RoundedCornerShape(20.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Default.EmojiEvents, contentDescription = null, tint = TextMuted, modifier = Modifier.size(38.dp))
+                        Text("Classement en attente", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                        Text(
+                            "Terminez une partie en ligne pour apparaître dans le classement global.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+        }
+
         itemsIndexed(leaderboard, key = { _, item -> item.playerId }) { index, entry ->
             val rank = index + 1
             val rankColor = when (rank) {
                 1 -> TacticalAmber
-                2 -> Color(0xFFCBD5E1)
-                3 -> Color(0xFFD97706)
+                2 -> RankSilver
+                3 -> RankBronze
                 else -> TextSecondary
             }
             val playerLevel = (entry.totalPoints / 100) + 1
@@ -436,7 +464,7 @@ private fun HistoryTabContent(
 
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {

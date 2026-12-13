@@ -47,7 +47,9 @@ class ManhuntRepository(
                 )
             )
         } else if (existingUser.playerId != playerId || existingUser.callsign != playerCallsign) {
-            dao.clearLeaderboard()
+            if (existingUser.playerId != playerId) {
+                dao.deleteLeaderboardEntry(existingUser.playerId)
+            }
             dao.upsertLeaderboardEntry(
                 existingUser.copy(
                     playerId = playerId,
@@ -60,8 +62,7 @@ class ManhuntRepository(
 
     suspend fun replaceLeaderboardFromServer(entries: List<LeaderboardEntryEntity>) {
         if (entries.isEmpty()) return
-        dao.clearLeaderboard()
-        dao.upsertAllLeaderboardEntries(entries)
+        dao.replaceLeaderboard(entries)
     }
 
     suspend fun saveArena(arena: ArenaEntity): Long = dao.insertArena(arena)

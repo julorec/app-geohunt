@@ -25,11 +25,13 @@ class HapticManager(context: Context) {
         if (!enabled) return
         val vib = vibrator ?: return
         if (!vib.hasVibrator()) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vib.vibrate(VibrationEffect.createWaveform(longArrayOf(0L, 90L, 70L, 120L), -1))
-        } else {
-            @Suppress("DEPRECATION")
-            vib.vibrate(200L)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vib.vibrate(VibrationEffect.createWaveform(longArrayOf(0L, 90L, 70L, 120L), -1))
+            } else {
+                @Suppress("DEPRECATION")
+                vib.vibrate(200L)
+            }
         }
     }
 
@@ -38,12 +40,19 @@ class HapticManager(context: Context) {
         val vib = vibrator ?: return
         if (!vib.hasVibrator()) return
         val timings = longArrayOf(0L, 200L, 90L, 200L, 90L, 280L)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val amplitudes = intArrayOf(0, 255, 0, 255, 0, 255)
-            vib.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
-        } else {
-            @Suppress("DEPRECATION")
-            vib.vibrate(timings, -1)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val effect = if (vib.hasAmplitudeControl()) {
+                    val amplitudes = intArrayOf(0, 255, 0, 255, 0, 255)
+                    VibrationEffect.createWaveform(timings, amplitudes, -1)
+                } else {
+                    VibrationEffect.createWaveform(timings, -1)
+                }
+                vib.vibrate(effect)
+            } else {
+                @Suppress("DEPRECATION")
+                vib.vibrate(timings, -1)
+            }
         }
     }
 
@@ -55,11 +64,18 @@ class HapticManager(context: Context) {
     private fun vibrateMs(ms: Long, amplitude: Int) {
         val vib = vibrator ?: return
         if (!vib.hasVibrator()) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vib.vibrate(VibrationEffect.createOneShot(ms, amplitude))
-        } else {
-            @Suppress("DEPRECATION")
-            vib.vibrate(ms)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val safeAmplitude = if (vib.hasAmplitudeControl()) {
+                    amplitude.coerceIn(1, 255)
+                } else {
+                    VibrationEffect.DEFAULT_AMPLITUDE
+                }
+                vib.vibrate(VibrationEffect.createOneShot(ms, safeAmplitude))
+            } else {
+                @Suppress("DEPRECATION")
+                vib.vibrate(ms)
+            }
         }
     }
 }

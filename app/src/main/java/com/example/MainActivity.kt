@@ -35,11 +35,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.LocationOff
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material3.Button
@@ -118,6 +120,7 @@ private data class NavTab(
 
 private val TopTabs = listOf(
     NavTab(ROUTE_LOBBY, "Parties", Icons.Filled.SportsEsports, Icons.Outlined.SportsEsports),
+    NavTab(ROUTE_RANKING, "Classement", Icons.Filled.EmojiEvents, Icons.Outlined.EmojiEvents),
     NavTab(ROUTE_PROFILE, "Profil", Icons.Filled.Person, Icons.Outlined.Person)
 )
 
@@ -150,7 +153,6 @@ fun ManhuntApp(
     val hasPermission by viewModel.hasLocationPermission.collectAsStateWithLifecycle()
     val isSystemGpsEnabled by viewModel.isSystemGpsEnabled.collectAsStateWithLifecycle()
     val liveGps by viewModel.liveGps.collectAsStateWithLifecycle()
-    val compassHeading by viewModel.compassHeadingDeg.collectAsStateWithLifecycle()
     val lobbyConfig by viewModel.lobbyConfig.collectAsStateWithLifecycle()
     val liveMatch by viewModel.liveMatch.collectAsStateWithLifecycle()
     val serverSyncState by viewModel.serverSyncState.collectAsStateWithLifecycle()
@@ -160,7 +162,8 @@ fun ManhuntApp(
     val updateBannerDismissed by viewModel.updateBannerDismissed.collectAsStateWithLifecycle()
 
     val openDownloadUrl: (String) -> Unit = { url ->
-        if (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) {
+        // Sécurité : seuls les liens HTTPS sont ouverts pour le téléchargement d'APK
+        if (url.startsWith("https://", ignoreCase = true)) {
             runCatching {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -191,11 +194,14 @@ fun ManhuntApp(
         }
     }
 
-    // Rafraîchit l'état GPS dès que l'utilisateur revient des réglages système
+    // Rafraîchit le GPS au retour premier plan et coupe le capteur en arrière-plan hors partie
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshGpsStatus()
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.onAppForegroundChanged(true)
+                Lifecycle.Event.ON_RESUME -> viewModel.refreshGpsStatus()
+                Lifecycle.Event.ON_STOP -> viewModel.onAppForegroundChanged(false)
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -216,15 +222,19 @@ fun ManhuntApp(
                 )
             },
             onOpenLocationSettings = {
-                context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                runCatching {
+                    context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                }
             },
             onOpenAppSettings = {
-                context.startActivity(
-                    Intent(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.fromParts("package", context.packageName, null)
+                runCatching {
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null)
+                        )
                     )
-                )
+                }
             }
         )
         return
@@ -281,7 +291,7 @@ fun ManhuntApp(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(ObsidianBg)) {
         val useRail = maxWidth >= 600.dp
-        val showNavChrome = currentRoute != ROUTE_RANKING && currentRoute != ROUTE_SALON && currentRoute != ROUTE_JOIN
+        val showNavChrome = currentRoute != ROUTE_SALON && currentRoute != ROUTE_JOIN
 
         Scaffold(
             containerColor = ObsidianBg,
@@ -379,7 +389,7 @@ fun ManhuntApp(
                                     navController.navigate(ROUTE_SALON)
                                 },
                                 onOpenJoinScreen = { navController.navigate(ROUTE_JOIN) },
-                                onOpenLeaderboard = { navController.navigate(ROUTE_RANKING) },
+                                onOpenLeaderboard = { navigateToTab(ROUTE_RANKING) },
                                 optionalUpdate = (appUpdateStatus as? AppUpdateStatus.OptionalAvailable)
                                     ?.info
                                     ?.takeUnless { updateBannerDismissed },
@@ -445,7 +455,7 @@ fun ManhuntApp(
                                 onToggleHaptics = viewModel::updateHaptics,
                                 onToggleOsmTiles = viewModel::updateOsmTiles,
                                 onRefreshServerSync = viewModel::refreshServerSync,
-                                onOpenLeaderboard = { navController.navigate(ROUTE_RANKING) },
+                                onOpenLeaderboard = { navigateToTab(ROUTE_RANKING) },
                                 appUpdateStatus = appUpdateStatus,
                                 isCheckingUpdate = isCheckingUpdate,
                                 onCheckForUpdate = viewModel::checkForAppUpdate,
@@ -457,7 +467,7 @@ fun ManhuntApp(
                                 leaderboard = leaderboard,
                                 history = history,
                                 onClearHistory = viewModel::clearHistory,
-                                onBack = { navController.popBackStack() }
+                                onBack = null
                             )
                         }
                     }
@@ -470,7 +480,7 @@ fun ManhuntApp(
                 state = activeMatch,
                 tileManager = viewModel.tileManager,
                 osmTilesEnabled = preferences.osmTilesEnabled,
-                compassHeadingDeg = compassHeading,
+                compassHeadingFlow = viewModel.compassHeadingDeg,
                 liveGps = liveGps,
                 onSubmitCaptureCode = viewModel::submitCaptureCode,
                 onAbortMatch = viewModel::abortMatch,

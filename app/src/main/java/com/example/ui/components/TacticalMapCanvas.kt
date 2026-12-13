@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,7 +27,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -48,8 +51,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -62,6 +63,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -85,6 +88,7 @@ import com.example.ui.theme.SurfaceBorder
 import com.example.ui.theme.TacticalAmber
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -95,31 +99,8 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-// Fond papier mat assorti aux tuiles OpenStreetMap épurées à faible contraste
-private val MapPaperFallback = Color(0xFFECEBE6)
-private val MapZoneEmerald = Color(0xFF16A34A)
-private val MapStormAmber = Color(0xFFD97706)
-
-// Filtre GPU non-destructif : adoucit légèrement le contraste et la saturation tout en
-// conservant 100 % de la netteté Retina @2x des rues, parcs, bâtiments et noms de voies.
-private val LowContrastOsmColorFilter: ColorFilter = run {
-    val desat = ColorMatrix().apply { setToSaturation(0.76f) }
-    val contrast = 0.91f
-    val translate = 10f
-    val softTone = ColorMatrix(
-        floatArrayOf(
-            contrast, 0f, 0f, 0f, translate,
-            0f, contrast, 0f, 0f, translate,
-            0f, 0f, contrast * 0.985f, 0f, translate,
-            0f, 0f, 0f, 1f, 0f
-        )
-    )
-    softTone.timesAssign(desat)
-    ColorFilter.colorMatrix(softTone)
-}
-
 private const val MIN_MAP_ZOOM = 2.0
-private const val MAX_MAP_ZOOM = 19.5
+private const val MAX_MAP_ZOOM = 19.2
 private val SCALE_BAR_STEPS_METERS = doubleArrayOf(
     10.0, 20.0, 50.0, 100.0, 200.0, 500.0,
     1_000.0, 2_000.0, 5_000.0, 10_000.0, 20_000.0, 50_000.0,
@@ -127,8 +108,8 @@ private val SCALE_BAR_STEPS_METERS = doubleArrayOf(
 )
 
 private fun computeDpiTileBasePx(density: Float): Double {
-    // Dimensionnement natif pour tuiles HD @2x (512px) : rues nettes et noms lisibles en courant
-    return (240f * density).coerceIn(384f, 640f).toDouble()
+    // Dimensionnement net pour tuiles 256px (Esri Topo / OSM) : lisible en courant sans flou
+    return (150f * density).coerceIn(256f, 396f).toDouble()
 }
 
 private fun normalizeAngleSigned(deg: Float): Float {
@@ -207,6 +188,13 @@ fun TacticalMatchMap(
     var targetRotationDeg by remember { mutableFloatStateOf(0f) }
     var isGesturingRotation by remember { mutableStateOf(false) }
 
+    // Adaptation jour/nuit automatique selon l'heure locale (avec bascule manuelle optionnelle)
+    var mapThemeOverride by remember { mutableStateOf(MapThemeOverride.AUTO) }
+    val (isNightMap, isAutoNightMap) = rememberMapNightState(mapThemeOverride)
+    val zoneEmerald = MapColorThemes.zoneStrokeColorFor(isNightMap)
+    val stormAmber = MapColorThemes.stormStrokeColorFor(isNightMap)
+    val zoneHalo = MapColorThemes.outlineHaloColorFor(isNightMap)
+
     LaunchedEffect(human?.position, followPlayer) {
         if (followPlayer && human != null) {
             cameraCenter = human.position
@@ -239,14 +227,17 @@ fun TacticalMatchMap(
     val latestMapSize by rememberUpdatedState(mapSize)
     val density = LocalDensity.current
     val tileBasePx = remember(density.density) { computeDpiTileBasePx(density.density) }
+    val polygonPath = remember { Path() }
+    val (cameraWorldX, cameraWorldY) = remember(cameraCenter, zoom, tileBasePx) {
+        GeoUtils.latLonToWorldPixel(cameraCenter, zoom, tileBasePx)
+    }
 
     fun toScreen(point: GeoPoint): Offset {
         if (mapSize.width == 0 || mapSize.height == 0) return Offset(-1000f, -1000f)
-        val (centerWorldX, centerWorldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom, tileBasePx)
         val (wx, wy) = GeoUtils.latLonToWorldPixel(point, zoom, tileBasePx)
         return worldOffsetToRotatedScreen(
-            worldDx = wx - centerWorldX,
-            worldDy = wy - centerWorldY,
+            worldDx = wx - cameraWorldX,
+            worldDy = wy - cameraWorldY,
             screenWidth = mapSize.width.toFloat(),
             screenHeight = mapSize.height.toFloat(),
             rotationDeg = activeRotationDeg
@@ -256,7 +247,7 @@ fun TacticalMatchMap(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(if (osmTilesEnabled) MapPaperFallback else ObsidianBg)
+            .background(if (osmTilesEnabled) MapColorThemes.canvasFallbackFor(isNightMap) else ObsidianBg)
             .clipToBounds()
             .onSizeChanged { mapSize = it }
             .pointerInput(tileBasePx) {
@@ -324,7 +315,7 @@ fun TacticalMatchMap(
                 return (meters / mpp).toFloat().coerceAtLeast(1f)
             }
 
-            // 1. Fond de carte HD @2x style tactique sombre (espaces verts, bâtiments, routes, eau)
+            // 1. Fond de carte sans clé API, lisible jour & nuit selon l'heure locale
             drawBaseMap(
                 size = size,
                 cameraCenter = cameraCenter,
@@ -332,10 +323,11 @@ fun TacticalMatchMap(
                 tileBasePx = tileBasePx,
                 rotationDeg = activeRotationDeg,
                 tileManager = tileManager,
-                osmTilesEnabled = osmTilesEnabled
+                osmTilesEnabled = osmTilesEnabled,
+                isNightMode = isNightMap
             )
 
-            // 2. Limite de zone (halo blanc discret + contour net sur carte OSM épurée)
+            // 2. Limite de zone (halo adaptatif jour/nuit + contour net)
             when (matchState.config.boundaryMode) {
                 PlayBoundaryMode.NONE -> Unit
                 PlayBoundaryMode.CIRCLE -> {
@@ -343,18 +335,18 @@ fun TacticalMatchMap(
                     val zoneRadiusPx = metersToPx(matchState.currentZoneRadiusMeters)
 
                     drawCircle(
-                        color = MapZoneEmerald.copy(alpha = 0.08f),
+                        color = zoneEmerald.copy(alpha = if (isNightMap) 0.11f else 0.08f),
                         radius = zoneRadiusPx,
                         center = zoneCenterPx
                     )
                     drawCircle(
-                        color = Color.White.copy(alpha = 0.78f),
+                        color = zoneHalo,
                         radius = zoneRadiusPx,
                         center = zoneCenterPx,
                         style = Stroke(width = 6.dp.toPx())
                     )
                     drawCircle(
-                        color = MapZoneEmerald,
+                        color = zoneEmerald,
                         radius = zoneRadiusPx,
                         center = zoneCenterPx,
                         style = Stroke(width = 3.2.dp.toPx())
@@ -363,7 +355,7 @@ fun TacticalMatchMap(
                     if (matchState.config.shrinkingZoneEnabled && matchState.nextZoneRadiusMeters < matchState.currentZoneRadiusMeters - 5.0) {
                         val nextPx = metersToPx(matchState.nextZoneRadiusMeters)
                         drawCircle(
-                            color = Color.White.copy(alpha = 0.75f),
+                            color = zoneHalo,
                             radius = nextPx,
                             center = zoneCenterPx,
                             style = Stroke(
@@ -372,7 +364,7 @@ fun TacticalMatchMap(
                             )
                         )
                         drawCircle(
-                            color = MapStormAmber,
+                            color = stormAmber,
                             radius = nextPx,
                             center = zoneCenterPx,
                             style = Stroke(
@@ -385,21 +377,25 @@ fun TacticalMatchMap(
                 PlayBoundaryMode.POLYGON -> {
                     val poly = matchState.config.boundaryPolygon
                     if (poly.size >= 3) {
-                        val path = Path()
+                        polygonPath.reset()
                         poly.forEachIndexed { idx, gp ->
                             val pt = toCanvasScreen(gp)
-                            if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+                            if (idx == 0) polygonPath.moveTo(pt.x, pt.y) else polygonPath.lineTo(pt.x, pt.y)
                         }
-                        path.close()
-                        drawPath(path = path, color = MapZoneEmerald.copy(alpha = 0.09f), style = Fill)
+                        polygonPath.close()
                         drawPath(
-                            path = path,
-                            color = Color.White.copy(alpha = 0.78f),
+                            path = polygonPath,
+                            color = zoneEmerald.copy(alpha = if (isNightMap) 0.12f else 0.09f),
+                            style = Fill
+                        )
+                        drawPath(
+                            path = polygonPath,
+                            color = zoneHalo,
                             style = Stroke(width = 6.dp.toPx())
                         )
                         drawPath(
-                            path = path,
-                            color = MapZoneEmerald,
+                            path = polygonPath,
+                            color = zoneEmerald,
                             style = Stroke(width = 3.2.dp.toPx())
                         )
                     }
@@ -408,17 +404,23 @@ fun TacticalMatchMap(
         }
 
         // 3. Pings fixes des fuyards (pour les chasseurs uniquement — AUCUN effacement progressif)
-        if (mapSize.width > 0 && MapVisibilityPolicy.areRunnerPingsVisible(human?.role)) {
-            val latestPings = matchState.pings
-                .filter { ping ->
-                    val runner = matchState.agents.firstOrNull { it.id == ping.agentId }
-                    runner != null && runner.role == PlayerRole.RUNNER && !runner.captured
-                }
-                .sortedByDescending { it.emittedAtSecond }
-                .distinctBy { it.agentId }
-
+        val agentsById = remember(matchState.agents) { matchState.agents.associateBy { it.id } }
+        val latestPings = remember(matchState.pings, agentsById, human?.role) {
+            if (!MapVisibilityPolicy.areRunnerPingsVisible(human?.role)) {
+                emptyList()
+            } else {
+                matchState.pings
+                    .filter { ping ->
+                        val runner = agentsById[ping.agentId]
+                        runner != null && runner.role == PlayerRole.RUNNER && !runner.captured
+                    }
+                    .sortedByDescending { it.emittedAtSecond }
+                    .distinctBy { it.agentId }
+            }
+        }
+        if (mapSize.width > 0 && latestPings.isNotEmpty()) {
             latestPings.forEach { ping ->
-                val runner = matchState.agents.firstOrNull { it.id == ping.agentId }
+                val runner = agentsById[ping.agentId]
                 val pt = toScreen(ping.position)
                 val borderColor = if (ping.isOutOfZoneAlert) HunterCrimson else TacticalAmber
                 MapPlayerPin(
@@ -433,31 +435,32 @@ fun TacticalMatchMap(
         }
 
         // 4. Joueurs visibles en direct (photo de profil + pseudo fixe)
-        if (mapSize.width > 0) {
+        val visibleAgents = remember(matchState.agents, human) {
             matchState.agents.filter {
-                MapVisibilityPolicy.isAgentVisibleToViewer(viewer = human, target = it)
-            }.forEach { agent ->
-                if (agent.position.latitude != 0.0 || agent.position.longitude != 0.0) {
-                    val agentColor = if (agent.role == PlayerRole.HUNTER) HunterCrimson else RunnerEmerald
-                    MapPlayerPin(
-                        screenOffset = toScreen(agent.position),
-                        callsign = agent.callsign,
-                        avatarData = agent.avatarData,
-                        borderColor = agentColor,
-                        isFixedPing = false,
-                        density = density
-                    )
-                }
+                MapVisibilityPolicy.isAgentVisibleToViewer(viewer = human, target = it) &&
+                    (it.position.latitude != 0.0 || it.position.longitude != 0.0)
+            }
+        }
+        if (mapSize.width > 0) {
+            visibleAgents.forEach { agent ->
+                val agentColor = if (agent.role == PlayerRole.HUNTER) HunterCrimson else RunnerEmerald
+                MapPlayerPin(
+                    screenOffset = toScreen(agent.position),
+                    callsign = agent.callsign,
+                    avatarData = agent.avatarData,
+                    borderColor = agentColor,
+                    isFixedPing = false,
+                    density = density
+                )
             }
 
             // 5. Position du joueur local : rond bleu façon Google Maps orienté avec la carte
             if (human != null) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val (centerWorldX, centerWorldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom, tileBasePx)
                     val (wx, wy) = GeoUtils.latLonToWorldPixel(human.position, zoom, tileBasePx)
                     val humanPx = worldOffsetToRotatedScreen(
-                        worldDx = wx - centerWorldX,
-                        worldDy = wy - centerWorldY,
+                        worldDx = wx - cameraWorldX,
+                        worldDy = wy - cameraWorldY,
                         screenWidth = size.width,
                         screenHeight = size.height,
                         rotationDeg = activeRotationDeg
@@ -477,50 +480,79 @@ fun TacticalMatchMap(
             }
         }
 
-        // Barre d'échelle métrique en bas à gauche pour une lecture rapide des distances
-        MapScaleBar(
-            metersPerPixel = GeoUtils.metersPerPixel(cameraCenter.latitude, zoom, tileBasePx),
+        // Thème jour/nuit (automatique selon l'heure) + barre d'échelle métrique en bas à gauche
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 14.dp, bottom = 122.dp)
-                .testTag("map_scale_bar")
-        )
+                .navigationBarsPadding()
+                .padding(start = 14.dp, bottom = 108.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.Start
+        ) {
+            if (osmTilesEnabled) {
+                MapDayNightModePill(
+                    overrideMode = mapThemeOverride,
+                    isNightEffective = isNightMap,
+                    onClick = {
+                        mapThemeOverride = MapColorThemes.nextOverride(mapThemeOverride, isAutoNightMap)
+                    },
+                    modifier = Modifier.testTag("map_day_night_toggle")
+                )
+            }
+            MapScaleBar(
+                metersPerPixel = GeoUtils.metersPerPixel(cameraCenter.latitude, zoom, tileBasePx),
+                modifier = Modifier.testTag("map_scale_bar")
+            )
+        }
 
-        // Contrôles de carte en bas à droite : Zoom +/-, Orientation Boussole/Nord + Recentrer
+        // Contrôles de carte en bas à droite : pilule Zoom +/-, Orientation Boussole/Nord + Recentrer
         val isOffNorth = abs(normalizeAngleSigned(activeRotationDeg)) > 3f
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 14.dp, bottom = 118.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .navigationBarsPadding()
+                .padding(end = 14.dp, bottom = 108.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            FilledIconButton(
-                onClick = { zoom = (zoom + 0.9).coerceAtMost(MAX_MAP_ZOOM) },
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = RadarSlate.copy(alpha = 0.95f),
-                    contentColor = TextPrimary
-                ),
-                modifier = Modifier
-                    .size(54.dp)
-                    .border(1.2.dp, SurfaceBorder, CircleShape)
-                    .testTag("map_zoom_in")
+            Surface(
+                color = RadarSlate.copy(alpha = 0.95f),
+                shape = RoundedCornerShape(24.dp),
+                shadowElevation = 4.dp,
+                modifier = Modifier.border(1.2.dp, SurfaceBorder, RoundedCornerShape(24.dp))
             ) {
-                Icon(Icons.Default.Add, contentDescription = "Zoom avant", modifier = Modifier.size(26.dp))
-            }
-
-            FilledIconButton(
-                onClick = { zoom = (zoom - 0.9).coerceAtLeast(MIN_MAP_ZOOM) },
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = RadarSlate.copy(alpha = 0.95f),
-                    contentColor = TextPrimary
-                ),
-                modifier = Modifier
-                    .size(54.dp)
-                    .border(1.2.dp, SurfaceBorder, CircleShape)
-                    .testTag("map_zoom_out")
-            ) {
-                Icon(Icons.Default.Remove, contentDescription = "Zoom arrière", modifier = Modifier.size(26.dp))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(
+                        onClick = { zoom = (zoom + 0.9).coerceAtMost(MAX_MAP_ZOOM) },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("map_zoom_in")
+                    ) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = "Zoom avant",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    HorizontalDivider(
+                        color = SurfaceBorder,
+                        modifier = Modifier.width(30.dp)
+                    )
+                    IconButton(
+                        onClick = { zoom = (zoom - 0.9).coerceAtLeast(MIN_MAP_ZOOM) },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("map_zoom_out")
+                    ) {
+                        Icon(
+                            Icons.Default.Remove,
+                            contentDescription = "Zoom arrière",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
             }
 
             MapCompassOrientationButton(
@@ -556,7 +588,7 @@ fun TacticalMatchMap(
                     contentColor = if (followPlayer) RunnerEmerald else TextPrimary
                 ),
                 modifier = Modifier
-                    .size(54.dp)
+                    .size(50.dp)
                     .border(
                         width = 1.2.dp,
                         color = if (followPlayer) RunnerEmerald.copy(alpha = 0.65f) else SurfaceBorder,
@@ -564,7 +596,7 @@ fun TacticalMatchMap(
                     )
                     .testTag("map_recenter")
             ) {
-                Icon(Icons.Default.MyLocation, contentDescription = "Recentrer sur ma position", modifier = Modifier.size(26.dp))
+                Icon(Icons.Default.MyLocation, contentDescription = "Recentrer sur ma position", modifier = Modifier.size(24.dp))
             }
         }
     }
@@ -577,17 +609,21 @@ private fun MapScaleBar(
 ) {
     val density = LocalDensity.current
     val maxWidthPx = with(density) { 104.dp.toPx() }.toDouble()
-    val chosenMeters = SCALE_BAR_STEPS_METERS.lastOrNull { meters ->
-        meters / metersPerPixel <= maxWidthPx
-    } ?: SCALE_BAR_STEPS_METERS.first()
-    val barWidthDp = with(density) {
-        (chosenMeters / metersPerPixel).toFloat().coerceIn(28f, maxWidthPx.toFloat()).toDp()
-    }
-    val label = if (chosenMeters >= 1000.0) {
-        val km = chosenMeters / 1000.0
-        if (km >= 10.0 || km % 1.0 == 0.0) "${km.roundToInt()} km" else "${"%.1f".format(km)} km"
-    } else {
-        "${chosenMeters.roundToInt()} m"
+    val safeMpp = metersPerPixel.coerceAtLeast(1e-6)
+    val (barWidthDp, label) = remember(safeMpp, maxWidthPx, density.density) {
+        val chosenMeters = SCALE_BAR_STEPS_METERS.lastOrNull { meters ->
+            meters / safeMpp <= maxWidthPx
+        } ?: SCALE_BAR_STEPS_METERS.first()
+        val widthDp = with(density) {
+            (chosenMeters / safeMpp).toFloat().coerceIn(28f, maxWidthPx.toFloat()).toDp()
+        }
+        val text = if (chosenMeters >= 1000.0) {
+            val km = chosenMeters / 1000.0
+            if (km >= 10.0 || km % 1.0 == 0.0) "${km.roundToInt()} km" else String.format(Locale.US, "%.1f km", km)
+        } else {
+            "${chosenMeters.roundToInt()} m"
+        }
+        widthDp to text
     }
 
     Surface(
@@ -652,12 +688,16 @@ private fun MapCompassOrientationButton(
         else -> "Activer l'orientation automatique selon la boussole"
     }
 
+    val northPath = remember { Path() }
+    val southPath = remember { Path() }
+
     Surface(
         color = containerColor,
         shape = CircleShape,
         shadowElevation = 4.dp,
         modifier = modifier
-            .size(54.dp)
+            .size(50.dp)
+            .semantics { contentDescription = contentDesc }
             .border(1.2.dp, borderColor, CircleShape)
             .clip(CircleShape)
             .clickable(onClick = onClick)
@@ -680,25 +720,20 @@ private fun MapCompassOrientationButton(
                     val needleLen = size.minDimension * 0.38f
                     val halfW = size.minDimension * 0.13f
 
-                    // Red North pointer
-                    val northPath = Path().apply {
-                        moveTo(c.x, c.y - needleLen)
-                        lineTo(c.x + halfW, c.y)
-                        lineTo(c.x - halfW, c.y)
-                        close()
-                    }
+                    northPath.reset()
+                    northPath.moveTo(c.x, c.y - needleLen)
+                    northPath.lineTo(c.x + halfW, c.y)
+                    northPath.lineTo(c.x - halfW, c.y)
+                    northPath.close()
                     drawPath(path = northPath, color = HunterCrimson, style = Fill)
 
-                    // White/Slate South pointer
-                    val southPath = Path().apply {
-                        moveTo(c.x, c.y + needleLen)
-                        lineTo(c.x + halfW, c.y)
-                        lineTo(c.x - halfW, c.y)
-                        close()
-                    }
+                    southPath.reset()
+                    southPath.moveTo(c.x, c.y + needleLen)
+                    southPath.lineTo(c.x + halfW, c.y)
+                    southPath.lineTo(c.x - halfW, c.y)
+                    southPath.close()
                     drawPath(path = southPath, color = TextPrimary.copy(alpha = 0.85f), style = Fill)
 
-                    // Center pivot dot
                     drawCircle(color = ObsidianBg, radius = 2.dp.toPx(), center = c)
                 }
             }
@@ -830,6 +865,12 @@ fun PlayBoundaryEditorMap(
     var targetRotationDeg by remember { mutableFloatStateOf(0f) }
     var isGesturingRotation by remember { mutableStateOf(false) }
 
+    var mapThemeOverride by remember { mutableStateOf(MapThemeOverride.AUTO) }
+    val (isNightMap, isAutoNightMap) = rememberMapNightState(mapThemeOverride)
+    val zoneEmerald = MapColorThemes.zoneStrokeColorFor(isNightMap)
+    val stormAmber = MapColorThemes.stormStrokeColorFor(isNightMap)
+    val zoneHalo = MapColorThemes.outlineHaloColorFor(isNightMap)
+
     val animatedRotationDeg by animateFloatAsState(
         targetValue = targetRotationDeg,
         animationSpec = spring(
@@ -853,8 +894,9 @@ fun PlayBoundaryEditorMap(
     var canvasSize by remember { mutableStateOf(Size.Zero) }
     val density = LocalDensity.current
     val tileBasePx = remember(density.density) { computeDpiTileBasePx(density.density) }
+    val editorPolyPath = remember { Path() }
 
-    Box(modifier = modifier.background(if (osmTilesEnabled) MapPaperFallback else ObsidianBg)) {
+    Box(modifier = modifier.background(if (osmTilesEnabled) MapColorThemes.canvasFallbackFor(isNightMap) else ObsidianBg)) {
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -939,60 +981,69 @@ fun PlayBoundaryEditorMap(
                 return (meters / mpp).toFloat().coerceAtLeast(1f)
             }
 
-            drawBaseMap(size, cameraCenter, zoom, tileBasePx, activeRotationDeg, tileManager, osmTilesEnabled)
+            drawBaseMap(
+                size = size,
+                cameraCenter = cameraCenter,
+                zoom = zoom,
+                tileBasePx = tileBasePx,
+                rotationDeg = activeRotationDeg,
+                tileManager = tileManager,
+                osmTilesEnabled = osmTilesEnabled,
+                isNightMode = isNightMap
+            )
 
             when (boundaryMode) {
                 PlayBoundaryMode.NONE -> {
                     val pt = toScreen(center)
-                    drawCircle(color = MapZoneEmerald.copy(alpha = 0.22f), radius = 15.dp.toPx(), center = pt)
-                    drawCircle(color = Color.White, radius = 7.dp.toPx(), center = pt)
-                    drawCircle(color = MapZoneEmerald, radius = 4.5.dp.toPx(), center = pt)
+                    drawCircle(color = zoneEmerald.copy(alpha = 0.22f), radius = 15.dp.toPx(), center = pt)
+                    drawCircle(color = zoneHalo, radius = 7.dp.toPx(), center = pt)
+                    drawCircle(color = zoneEmerald, radius = 4.5.dp.toPx(), center = pt)
                 }
                 PlayBoundaryMode.CIRCLE -> {
                     val centerPt = toScreen(center)
                     val radPx = metersToPx(radiusMeters)
                     drawCircle(
-                        color = MapZoneEmerald.copy(alpha = 0.12f),
+                        color = zoneEmerald.copy(alpha = if (isNightMap) 0.14f else 0.12f),
                         radius = radPx,
                         center = centerPt,
                         style = Fill
                     )
                     drawCircle(
-                        color = Color.White.copy(alpha = 0.78f),
+                        color = zoneHalo,
                         radius = radPx,
                         center = centerPt,
                         style = Stroke(width = 5.5.dp.toPx())
                     )
                     drawCircle(
-                        color = MapZoneEmerald,
+                        color = zoneEmerald,
                         radius = radPx,
                         center = centerPt,
                         style = Stroke(width = 3.dp.toPx())
                     )
-                    drawCircle(color = Color.White, radius = 7.5.dp.toPx(), center = centerPt)
-                    drawCircle(color = MapZoneEmerald, radius = 5.dp.toPx(), center = centerPt)
+                    drawCircle(color = zoneHalo, radius = 7.5.dp.toPx(), center = centerPt)
+                    drawCircle(color = zoneEmerald, radius = 5.dp.toPx(), center = centerPt)
                 }
                 PlayBoundaryMode.POLYGON -> {
                     if (polygonVertices.size >= 3) {
-                        val path = Path()
+                        editorPolyPath.reset()
                         polygonVertices.forEachIndexed { idx, gp ->
                             val pt = toScreen(gp)
-                            if (idx == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+                            if (idx == 0) editorPolyPath.moveTo(pt.x, pt.y) else editorPolyPath.lineTo(pt.x, pt.y)
                         }
-                        path.close()
-                        drawPath(path = path, color = MapZoneEmerald.copy(alpha = 0.14f), style = Fill)
-                        drawPath(path = path, color = Color.White.copy(alpha = 0.78f), style = Stroke(width = 5.5.dp.toPx()))
-                        drawPath(path = path, color = MapZoneEmerald, style = Stroke(width = 3.dp.toPx()))
+                        editorPolyPath.close()
+                        drawPath(path = editorPolyPath, color = zoneEmerald.copy(alpha = 0.14f), style = Fill)
+                        drawPath(path = editorPolyPath, color = zoneHalo, style = Stroke(width = 5.5.dp.toPx()))
+                        drawPath(path = editorPolyPath, color = zoneEmerald, style = Stroke(width = 3.dp.toPx()))
                     } else if (polygonVertices.size == 2) {
                         drawLine(
-                            color = Color.White.copy(alpha = 0.78f),
+                            color = zoneHalo,
                             start = toScreen(polygonVertices[0]),
                             end = toScreen(polygonVertices[1]),
                             strokeWidth = 5.5.dp.toPx(),
                             cap = StrokeCap.Round
                         )
                         drawLine(
-                            color = MapZoneEmerald,
+                            color = zoneEmerald,
                             start = toScreen(polygonVertices[0]),
                             end = toScreen(polygonVertices[1]),
                             strokeWidth = 3.dp.toPx(),
@@ -1001,9 +1052,9 @@ fun PlayBoundaryEditorMap(
                     }
                     polygonVertices.forEachIndexed { idx, v ->
                         val pt = toScreen(v)
-                        drawCircle(color = Color.White, radius = 8.5.dp.toPx(), center = pt)
+                        drawCircle(color = zoneHalo, radius = 8.5.dp.toPx(), center = pt)
                         drawCircle(
-                            color = if (idx == 0) MapStormAmber else MapZoneEmerald,
+                            color = if (idx == 0) stormAmber else zoneEmerald,
                             radius = 5.8.dp.toPx(),
                             center = pt
                         )
@@ -1012,12 +1063,27 @@ fun PlayBoundaryEditorMap(
             }
         }
 
-        MapScaleBar(
-            metersPerPixel = GeoUtils.metersPerPixel(cameraCenter.latitude, zoom, tileBasePx),
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(10.dp)
-        )
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalAlignment = Alignment.Start
+        ) {
+            if (osmTilesEnabled) {
+                MapDayNightModePill(
+                    overrideMode = mapThemeOverride,
+                    isNightEffective = isNightMap,
+                    onClick = {
+                        mapThemeOverride = MapColorThemes.nextOverride(mapThemeOverride, isAutoNightMap)
+                    },
+                    modifier = Modifier.testTag("editor_map_day_night_toggle")
+                )
+            }
+            MapScaleBar(
+                metersPerPixel = GeoUtils.metersPerPixel(cameraCenter.latitude, zoom, tileBasePx)
+            )
+        }
 
         Column(
             modifier = Modifier
@@ -1067,16 +1133,18 @@ private fun DrawScope.drawBaseMap(
     tileBasePx: Double,
     rotationDeg: Float,
     tileManager: OsmTileManager,
-    osmTilesEnabled: Boolean
+    osmTilesEnabled: Boolean,
+    isNightMode: Boolean
 ) {
-    // Niveau de tuile optimal pour des tuiles HD @2x (512x512) à densité quasi 1:1
-    val tileZ = floor(zoom + 0.20).toInt().coerceIn(2, 19)
+    // Choisit un niveau de tuile fin pour éviter tout étirement pixelisé des tuiles 256px
+    val tileZ = floor(zoom + 0.55).toInt().coerceIn(2, 19)
     val scaleFactor = 2.0.pow(zoom - tileZ)
     val tileDrawSize = tileBasePx * scaleFactor
     val (worldX, worldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom, tileBasePx)
     val topLeftWorldX = worldX - size.width / 2.0
     val topLeftWorldY = worldY - size.height / 2.0
     val centerPivot = Offset(size.width / 2f, size.height / 2f)
+    val activeColorFilter = MapColorThemes.colorFilterFor(isNightMode)
 
     rotate(degrees = rotationDeg, pivot = centerPivot) {
         if (!osmTilesEnabled) {
@@ -1132,7 +1200,7 @@ private fun DrawScope.drawBaseMap(
                     srcSize = lookup.srcSize,
                     dstOffset = IntOffset(x0, y0),
                     dstSize = IntSize(dw, dh),
-                    colorFilter = LowContrastOsmColorFilter,
+                    colorFilter = activeColorFilter,
                     filterQuality = FilterQuality.High
                 )
             }

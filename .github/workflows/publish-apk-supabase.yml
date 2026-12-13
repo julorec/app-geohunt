@@ -254,6 +254,10 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+      - name: Run unit tests
+        run: |
+          gradle :app:testDebugUnitTest --no-daemon
+
       - name: Build Android APK
         env:
           NEXT_CODE: ${{ steps.version.outputs.next_code }}

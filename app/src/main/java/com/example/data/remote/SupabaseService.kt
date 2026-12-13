@@ -28,6 +28,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class SupabaseService(
@@ -77,6 +78,12 @@ class SupabaseService(
             msg.contains("storm_", ignoreCase = true)
     }
 
+    private fun isRpcMissingError(err: Throwable?): Boolean {
+        val msg = err?.message.orEmpty()
+        return msg.contains("HTTP 404", ignoreCase = true) ||
+            msg.contains("PGRST202", ignoreCase = true)
+    }
+
     suspend fun registerOrSyncPlayer(
         playerId: String,
         callsign: String,
@@ -99,8 +106,11 @@ class SupabaseService(
                 return Result.success(decoded)
             }
         }
+        if (rpcRes.isFailure && !isRpcMissingError(rpcRes.exceptionOrNull())) {
+            return Result.failure(rpcRes.exceptionOrNull()!!)
+        }
 
-        // Fallback REST si la RPC n'est pas encore déployée côté SQL
+        // Fallback REST uniquement si la RPC n'est pas encore déployée côté SQL
         val upsertRes = upsertPlayerProfile(playerId, callsign, avatarData = avatarData)
         return upsertRes.map {
             RemotePlayerProfile(
@@ -123,6 +133,19 @@ class SupabaseService(
         favoriteRole: String = "Fuyard",
         avatarData: String? = null
     ): Result<Unit> {
+        val rpcPayload = SupabaseCodec.encodeRegisterOrSyncPlayerRpc(
+            playerId = playerId,
+            callsign = callsign,
+            avatarData = avatarData,
+            isDefaultCallsign = false
+        ).toString()
+        val rpcReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/register_or_sync_player")
+            .post(rpcPayload.toRequestBody(jsonMediaType))
+            .build()
+        val rpcRes = execute(rpcReq)
+        if (rpcRes.isSuccess) return Result.success(Unit)
+        if (!isRpcMissingError(rpcRes.exceptionOrNull())) return rpcRes.map { }
+
         val payload = SupabaseCodec.encodePlayerUpsert(playerId, callsign, favoriteRole, avatarData).toString()
         val request = baseRequestBuilder("${credentials.restBaseUrl}/players?on_conflict=id")
             .header("Prefer", "resolution=merge-duplicates,return=minimal")
@@ -132,7 +155,6 @@ class SupabaseService(
     }
 
     suspend fun fetchLeaderboard(currentUserId: String, limit: Int = 50): Result<List<LeaderboardEntryEntity>> {
-        // Exclut volontairement avatar_data pour économiser la bande passante (egress) du Free Plan Supabase
         val selectCols = "id,callsign,favorite_role,total_points,wins,matches_played,captures,evasions"
         val url = "${credentials.restBaseUrl}/players?select=$selectCols&order=total_points.desc,wins.desc&limit=$limit"
         val request = baseRequestBuilder(url).get().build()
@@ -182,7 +204,7 @@ class SupabaseService(
             val remReq = baseRequestBuilder(
                 "${credentials.restBaseUrl}/match_players?match_id=eq.$matchId&select=player_id&limit=1"
             ).get().build()
-            val remArr = JSONArray(execute(remReq).getOrThrow())
+            val remArr = runCatching { JSONArray(execute(remReq).getOrThrow()) }.getOrNull() ?: JSONArray()
             if (remArr.length() == 0) {
                 execute(baseRequestBuilder("${credentials.restBaseUrl}/matches?id=eq.$matchId").delete().build())
                 true
@@ -197,6 +219,23 @@ class SupabaseService(
         config: MatchConfig,
         hostAvatarData: String? = null
     ): Result<RemoteMatchSnapshot> {
+        val rpcPayload = SupabaseCodec.encodeUpsertHostMatchRpc(hostPlayerId, config, hostAvatarData).toString()
+        val rpcReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/upsert_host_match")
+            .post(rpcPayload.toRequestBody(jsonMediaType))
+            .build()
+        val rpcRes = execute(rpcReq)
+        if (rpcRes.isSuccess) {
+            val snapshot = SupabaseCodec.decodeMatchStateSnapshot(
+                json = rpcRes.getOrThrow(),
+                viewerPlayerId = hostPlayerId,
+                viewerCallsign = config.playerCallsign
+            )
+            if (snapshot != null) return Result.success(snapshot)
+        } else if (!isRpcMissingError(rpcRes.exceptionOrNull())) {
+            return Result.failure(rpcRes.exceptionOrNull()!!)
+        }
+
+        // Fallback legacy REST si upsert_host_match n'est pas encore déployée côté SQL
         upsertPlayerProfile(hostPlayerId, config.playerCallsign, config.playerRole.labelFr, hostAvatarData)
         cleanupStaleMatches()
 
@@ -216,14 +255,14 @@ class SupabaseService(
             matchRes = execute(legacyRequest)
         }
         if (matchRes.isFailure) return Result.failure(matchRes.exceptionOrNull()!!)
-        val matchArr = JSONArray(matchRes.getOrThrow())
+        val matchArr = runCatching { JSONArray(matchRes.getOrThrow()) }.getOrNull()
+            ?: return Result.failure(IllegalStateException("Réponse match invalide"))
         val matchRow = matchArr.optJSONObject(0)
             ?: return Result.failure(IllegalStateException("Réponse match vide"))
         val matchId = matchRow.optString("id", "").ifBlank {
             return Result.failure(IllegalStateException("ID match manquant"))
         }
 
-        // Upsert current roster into match_players
         val playersPayload = SupabaseCodec.encodeLobbyPlayersUpsert(
             matchId = matchId,
             hostPlayerId = hostPlayerId,
@@ -236,11 +275,28 @@ class SupabaseService(
             .build()
         execute(playersReq)
 
-        // Fetch full server roster (includes any remote human guests that joined)
         return fetchMatchSnapshot(matchId, hostPlayerId, config.playerCallsign)
     }
 
-    suspend fun updateRosterPlayerRole(matchId: String, playerId: String, role: PlayerRole): Result<Unit> {
+    suspend fun updateRosterPlayerRole(
+        matchId: String,
+        playerId: String,
+        role: PlayerRole,
+        actorPlayerId: String = playerId
+    ): Result<Unit> {
+        val rpcBody = JSONObject().apply {
+            put("p_match_id", matchId)
+            put("p_actor_player_id", actorPlayerId)
+            put("p_target_player_id", playerId)
+            put("p_role", role.name)
+        }.toString()
+        val rpcReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/update_lobby_player_role")
+            .post(rpcBody.toRequestBody(jsonMediaType))
+            .build()
+        val rpcRes = execute(rpcReq)
+        if (rpcRes.isSuccess) return Result.success(Unit)
+        if (!isRpcMissingError(rpcRes.exceptionOrNull())) return rpcRes.map { }
+
         val body = JSONObject().apply { put("role", role.name) }.toString()
         val url = "${credentials.restBaseUrl}/match_players?match_id=eq.$matchId&player_id=eq.$playerId"
         val req = baseRequestBuilder(url)
@@ -251,6 +307,18 @@ class SupabaseService(
     }
 
     suspend fun updatePlayerReady(matchId: String, playerId: String, isReady: Boolean): Result<Unit> {
+        val rpcBody = JSONObject().apply {
+            put("p_match_id", matchId)
+            put("p_player_id", playerId)
+            put("p_is_ready", isReady)
+        }.toString()
+        val rpcReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/update_player_ready")
+            .post(rpcBody.toRequestBody(jsonMediaType))
+            .build()
+        val rpcRes = execute(rpcReq)
+        if (rpcRes.isSuccess) return Result.success(Unit)
+        if (!isRpcMissingError(rpcRes.exceptionOrNull())) return rpcRes.map { }
+
         val body = JSONObject().apply { put("is_ready", isReady) }.toString()
         val url = "${credentials.restBaseUrl}/match_players?match_id=eq.$matchId&player_id=eq.$playerId"
         val req = baseRequestBuilder(url)
@@ -260,7 +328,23 @@ class SupabaseService(
         return execute(req).map { }
     }
 
-    suspend fun removeMatchPlayer(matchId: String, playerId: String): Result<Unit> {
+    suspend fun removeMatchPlayer(
+        matchId: String,
+        playerId: String,
+        actorPlayerId: String = playerId
+    ): Result<Unit> {
+        val rpcBody = JSONObject().apply {
+            put("p_match_id", matchId)
+            put("p_actor_player_id", actorPlayerId)
+            put("p_target_player_id", playerId)
+        }.toString()
+        val rpcReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/remove_lobby_player")
+            .post(rpcBody.toRequestBody(jsonMediaType))
+            .build()
+        val rpcRes = execute(rpcReq)
+        if (rpcRes.isSuccess) return Result.success(Unit)
+        if (!isRpcMissingError(rpcRes.exceptionOrNull())) return rpcRes.map { }
+
         val url = "${credentials.restBaseUrl}/match_players?match_id=eq.$matchId&player_id=eq.$playerId"
         val req = baseRequestBuilder(url).delete().build()
         return execute(req).map { }
@@ -282,9 +366,9 @@ class SupabaseService(
             return runCatching { SupabaseCodec.decodeLeaveLobbyResult(rpcRes.getOrThrow()) }
         }
 
-        // Fallback REST si la RPC n'a pas encore été déployée côté SQL
+        // Fallback REST uniquement si la RPC n'est pas encore déployée côté SQL
         return runCatching {
-            removeMatchPlayer(matchId, playerId).getOrThrow()
+            removeMatchPlayer(matchId, playerId, actorPlayerId = playerId).getOrThrow()
             val remReq = baseRequestBuilder(
                 "${credentials.restBaseUrl}/match_players?match_id=eq.$matchId&select=player_id,callsign&order=updated_at.asc&limit=1"
             ).get().build()
@@ -366,13 +450,32 @@ class SupabaseService(
         callsign: String,
         avatarData: String? = null
     ): Result<RemoteMatchSnapshot> {
+        val rpcBody = JSONObject().apply {
+            put("p_session_code", sessionCode.trim().uppercase())
+            put("p_player_id", playerId)
+            put("p_callsign", callsign)
+            put("p_avatar_data", avatarData ?: JSONObject.NULL)
+        }.toString()
+        val rpcReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/join_match_by_code")
+            .post(rpcBody.toRequestBody(jsonMediaType))
+            .build()
+        val rpcRes = execute(rpcReq)
+        if (rpcRes.isSuccess) {
+            val snapshot = SupabaseCodec.decodeMatchStateSnapshot(rpcRes.getOrThrow(), playerId, callsign)
+            if (snapshot != null) return Result.success(snapshot)
+        } else if (!isRpcMissingError(rpcRes.exceptionOrNull())) {
+            return Result.failure(rpcRes.exceptionOrNull()!!)
+        }
+
+        // Fallback legacy REST si join_match_by_code n'est pas encore déployée côté SQL
         upsertPlayerProfile(playerId, callsign, "Fuyard", avatarData)
         val cleanCode = URLEncoder.encode(sessionCode.trim().uppercase(), "UTF-8")
         val matchReq = baseRequestBuilder("${credentials.restBaseUrl}/matches?session_code=eq.$cleanCode&select=*&limit=1")
             .get()
             .build()
         val matchBody = execute(matchReq).getOrElse { return Result.failure(it) }
-        val matchArr = JSONArray(matchBody)
+        val matchArr = runCatching { JSONArray(matchBody) }.getOrNull()
+            ?: return Result.failure(IllegalStateException("Réponse serveur invalide."))
         val matchRow = matchArr.optJSONObject(0)
             ?: return Result.failure(IllegalStateException("Aucun salon trouvé pour ce code ($sessionCode)."))
         val matchId = matchRow.optString("id", "").ifBlank {
@@ -383,20 +486,23 @@ class SupabaseService(
             return Result.failure(IllegalStateException("Cette partie est déjà terminée."))
         }
 
-        // Check if this player is already in the salon (to preserve host-assigned role & ready state)
         val existingReq = baseRequestBuilder(
-            "${credentials.restBaseUrl}/match_players?match_id=eq.$matchId&player_id=eq.$playerId&select=role,is_ready&limit=1"
+            "${credentials.restBaseUrl}/match_players?match_id=eq.$matchId&player_id=eq.$playerId&select=role,is_ready,is_host&limit=1"
         ).get().build()
         val existingBody = execute(existingReq).getOrNull()
         val existingObj = existingBody?.let {
-            val a = JSONArray(it)
-            if (a.length() > 0) a.optJSONObject(0) else null
+            runCatching {
+                val a = JSONArray(it)
+                if (a.length() > 0) a.optJSONObject(0) else null
+            }.getOrNull()
         }
         if (matchStatus != "LOBBY" && existingObj == null) {
             return Result.failure(IllegalStateException("La partie a déjà commencé."))
         }
         val existingRole = existingObj?.optString("role")?.ifBlank { null }
-        val existingReady = existingObj?.optBoolean("is_ready", false) ?: false
+        val isPlayerHost = matchRow.optString("host_player_id", "") == playerId ||
+            (existingObj?.optBoolean("is_host", false) == true)
+        val existingReady = isPlayerHost || (existingObj?.optBoolean("is_ready", false) ?: false)
 
         val joinPayload = JSONObject().apply {
             put("match_id", matchId)
@@ -405,7 +511,7 @@ class SupabaseService(
             put("avatar_data", avatarData ?: JSONObject.NULL)
             put("role", existingRole ?: PlayerRole.RUNNER.name)
             put("is_human", true)
-            put("is_host", false)
+            put("is_host", isPlayerHost)
             put("is_ready", existingReady)
             put("lat", matchRow.optDouble("center_lat", 48.8566))
             put("lon", matchRow.optDouble("center_lon", 2.3522))
@@ -446,29 +552,24 @@ class SupabaseService(
             .get()
             .build()
         val matchBody = execute(matchReq).getOrElse { return Result.failure(it) }
-        val matchArr = JSONArray(matchBody)
+        val matchArr = runCatching { JSONArray(matchBody) }.getOrNull()
+            ?: return Result.failure(IllegalStateException("Réponse salon invalide."))
         val matchRow = matchArr.optJSONObject(0)
             ?: return Result.failure(IllegalStateException("Salon introuvable."))
 
         val status = matchRow.optString("status", "LOBBY")
         val isLobby = status == "LOBBY"
+        val isFinished = status == "FINISHED" || status == "ABORTED"
 
-        val rawPlayers = if (isLobby) {
-            fetchAllLobbyPlayers(matchId).getOrElse {
-                fetchVisibleMatchPlayers(matchId, viewerPlayerId).getOrElse { err ->
-                    return Result.failure(err)
-                }
-            }
-        } else {
-            fetchVisibleMatchPlayers(matchId, viewerPlayerId).getOrElse {
-                return Result.failure(it)
-            }
+        val rawPlayers = fetchVisibleMatchPlayers(matchId, viewerPlayerId, isLobby, isFinished).getOrElse {
+            return Result.failure(it)
         }
         val safePlayers = SupabaseCodec.filterVisiblePlayersForViewer(
             viewerPlayerId = viewerPlayerId,
             players = rawPlayers,
-            isLobby = isLobby
-        ).ifEmpty { rawPlayers }
+            isLobby = isLobby,
+            isFinished = isFinished
+        )
 
         val config = SupabaseCodec.decodeMatchConfigFromRow(
             row = matchRow,
@@ -495,18 +596,11 @@ class SupabaseService(
         )
     }
 
-    private suspend fun fetchAllLobbyPlayers(matchId: String): Result<List<RemoteMatchPlayer>> {
-        val req = baseRequestBuilder(
-            "${credentials.restBaseUrl}/match_players?match_id=eq.$matchId&select=player_id,callsign,avatar_data,role,is_human,is_host,is_ready,captured,out_of_zone,lat,lon,bearing_deg,accuracy_meters,last_ping_lat,last_ping_lon,last_ping_at_sec&order=is_host.desc,updated_at.asc"
-        ).get().build()
-        return execute(req).map { body ->
-            SupabaseCodec.decodeRemoteMatchPlayers(body)
-        }
-    }
-
     suspend fun fetchVisibleMatchPlayers(
         matchId: String,
-        viewerPlayerId: String
+        viewerPlayerId: String,
+        isLobby: Boolean = false,
+        isFinished: Boolean = false
     ): Result<List<RemoteMatchPlayer>> {
         val payload = JSONObject().apply {
             put("p_match_id", matchId)
@@ -517,7 +611,12 @@ class SupabaseService(
             .build()
         return execute(req).map { body ->
             val decoded = SupabaseCodec.decodeRemoteMatchPlayers(body)
-            SupabaseCodec.filterVisiblePlayersForViewer(viewerPlayerId, decoded, isLobby = false).ifEmpty { decoded }
+            SupabaseCodec.filterVisiblePlayersForViewer(
+                viewerPlayerId = viewerPlayerId,
+                players = decoded,
+                isLobby = isLobby,
+                isFinished = isFinished
+            )
         }
     }
 
@@ -526,7 +625,8 @@ class SupabaseService(
             .get()
             .build()
         return execute(req).map { body ->
-            val arr = JSONArray(body)
+            val arr = runCatching { JSONArray(body) }.getOrNull()
+                ?: throw IllegalStateException("Réponse statut invalide.")
             val row = arr.optJSONObject(0) ?: throw IllegalStateException("Partie introuvable.")
             val status = row.optString("status", "HUNTING")
             val outcomeName = if (row.isNull("outcome")) null else row.optString("outcome", "")
@@ -542,18 +642,36 @@ class SupabaseService(
         hasHeadStart: Boolean,
         agents: List<AgentState>
     ): Result<Unit> {
-        val agentsPayload = SupabaseCodec.encodeAgentsStartUpsert(matchId, hostPlayerId, agents).toString()
+        val status = if (hasHeadStart) "PREPARATION" else "HUNTING"
+        val agentsJson = SupabaseCodec.encodeAgentsStartUpsert(matchId, hostPlayerId, agents)
+        val matchConfigJson = SupabaseCodec.encodeMatchUpsert(hostPlayerId, config, status = status, includeStormDetails = true)
+
+        val fullRpcPayload = JSONObject().apply {
+            put("p_match_id", matchId)
+            put("p_status", status)
+            put("p_host_player_id", hostPlayerId)
+            put("p_match_config", matchConfigJson)
+            put("p_agents", agentsJson)
+        }.toString()
+        val fullRpcReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/start_match_on_server")
+            .post(fullRpcPayload.toRequestBody(jsonMediaType))
+            .build()
+        val fullRpcRes = execute(fullRpcReq)
+        if (fullRpcRes.isSuccess) return Result.success(Unit)
+        if (!isRpcMissingError(fullRpcRes.exceptionOrNull())) {
+            return Result.failure(fullRpcRes.exceptionOrNull()!!)
+        }
+
+        // Fallback legacy pour anciens schémas SQL (start_match_on_server 2 paramètres)
         val agentsReq = baseRequestBuilder("${credentials.restBaseUrl}/match_players?on_conflict=match_id,player_id")
             .header("Prefer", "resolution=merge-duplicates,return=minimal")
-            .post(agentsPayload.toRequestBody(jsonMediaType))
+            .post(agentsJson.toString().toRequestBody(jsonMediaType))
             .build()
         execute(agentsReq).getOrElse { return Result.failure(it) }
 
-        val status = if (hasHeadStart) "PREPARATION" else "HUNTING"
-        val matchPatch = SupabaseCodec.encodeMatchUpsert(hostPlayerId, config, status = status, includeStormDetails = true).toString()
         val matchReq = baseRequestBuilder("${credentials.restBaseUrl}/matches?id=eq.$matchId")
             .header("Prefer", "return=minimal")
-            .patch(matchPatch.toRequestBody(jsonMediaType))
+            .patch(matchConfigJson.toString().toRequestBody(jsonMediaType))
             .build()
         var patchRes = execute(matchReq)
         if (patchRes.isFailure && isUnknownStormColumnError(patchRes.exceptionOrNull())) {
@@ -566,15 +684,15 @@ class SupabaseService(
         }
         patchRes.getOrElse { return Result.failure(it) }
 
-        val rpcPayload = JSONObject().apply {
+        val legacyRpcPayload = JSONObject().apply {
             put("p_match_id", matchId)
             put("p_status", status)
         }.toString()
-        val rpcReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/start_match_on_server")
-            .post(rpcPayload.toRequestBody(jsonMediaType))
+        val legacyRpcReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/start_match_on_server")
+            .post(legacyRpcPayload.toRequestBody(jsonMediaType))
             .build()
-        val rpcRes = execute(rpcReq)
-        if (rpcRes.isSuccess) return Result.success(Unit)
+        val legacyRpcRes = execute(legacyRpcReq)
+        if (legacyRpcRes.isSuccess) return Result.success(Unit)
 
         val fallbackPatch = JSONObject().apply {
             put("status", status)
@@ -588,13 +706,25 @@ class SupabaseService(
         return execute(fallbackReq).map { }
     }
 
-    suspend fun reopenMatchLobby(matchId: String): Result<Unit> {
-        val rpcPayload = JSONObject().apply { put("p_match_id", matchId) }.toString()
+    suspend fun reopenMatchLobby(matchId: String, actorPlayerId: String? = null): Result<Unit> {
+        val rpcPayload = JSONObject().apply {
+            put("p_match_id", matchId)
+            if (!actorPlayerId.isNullOrBlank()) {
+                put("p_actor_player_id", actorPlayerId)
+            }
+        }.toString()
         val rpcReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/reopen_match_lobby")
             .post(rpcPayload.toRequestBody(jsonMediaType))
             .build()
         val rpcRes = execute(rpcReq)
         if (rpcRes.isSuccess) return Result.success(Unit)
+
+        if (!actorPlayerId.isNullOrBlank() && isRpcMissingError(rpcRes.exceptionOrNull())) {
+            val legacyRpc = baseRequestBuilder("${credentials.restBaseUrl}/rpc/reopen_match_lobby")
+                .post(JSONObject().apply { put("p_match_id", matchId) }.toString().toRequestBody(jsonMediaType))
+                .build()
+            if (execute(legacyRpc).isSuccess) return Result.success(Unit)
+        }
 
         val fallbackPatch = JSONObject().apply {
             put("status", "LOBBY")
@@ -618,12 +748,30 @@ class SupabaseService(
             .build()
         val rpcRes = execute(rpcReq)
         if (rpcRes.isSuccess) return Result.success(Unit)
-        val removeRes = removeMatchPlayer(matchId, playerId)
+        val removeRes = removeMatchPlayer(matchId, playerId, actorPlayerId = playerId)
         closeMatchIfEmpty(matchId)
         return removeRes
     }
 
-    suspend fun updateMatchPhaseOnServer(matchId: String, status: String): Result<Unit> {
+    suspend fun updateMatchPhaseOnServer(
+        matchId: String,
+        status: String,
+        actorPlayerId: String? = null
+    ): Result<Unit> {
+        if (!actorPlayerId.isNullOrBlank()) {
+            val rpcPayload = JSONObject().apply {
+                put("p_match_id", matchId)
+                put("p_actor_player_id", actorPlayerId)
+                put("p_status", status)
+            }.toString()
+            val rpcReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/update_match_phase")
+                .post(rpcPayload.toRequestBody(jsonMediaType))
+                .build()
+            val rpcRes = execute(rpcReq)
+            if (rpcRes.isSuccess) return Result.success(Unit)
+            if (!isRpcMissingError(rpcRes.exceptionOrNull())) return rpcRes.map { }
+        }
+
         val patch = JSONObject().apply { put("status", status) }.toString()
         val req = baseRequestBuilder("${credentials.restBaseUrl}/matches?id=eq.$matchId")
             .header("Prefer", "return=minimal")
@@ -640,11 +788,30 @@ class SupabaseService(
         accuracyMeters: Float,
         outOfZone: Boolean
     ): Result<Unit> {
+        if (!position.latitude.isFinite() || !position.longitude.isFinite()) {
+            return Result.failure(IllegalArgumentException("Coordonnées GPS non finies"))
+        }
+        val rpcPayload = JSONObject().apply {
+            put("p_match_id", matchId)
+            put("p_player_id", playerId)
+            put("p_lat", position.latitude)
+            put("p_lon", position.longitude)
+            put("p_bearing_deg", if (bearingDeg.isFinite()) bearingDeg else 0.0)
+            put("p_accuracy_meters", if (accuracyMeters.isFinite()) accuracyMeters.toDouble() else 0.0)
+            put("p_out_of_zone", outOfZone)
+        }.toString()
+        val rpcReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/push_player_position")
+            .post(rpcPayload.toRequestBody(jsonMediaType))
+            .build()
+        val rpcRes = execute(rpcReq)
+        if (rpcRes.isSuccess) return Result.success(Unit)
+        if (!isRpcMissingError(rpcRes.exceptionOrNull())) return rpcRes.map { }
+
         val patch = JSONObject().apply {
             put("lat", position.latitude)
             put("lon", position.longitude)
-            put("bearing_deg", bearingDeg)
-            put("accuracy_meters", accuracyMeters.toDouble())
+            put("bearing_deg", if (bearingDeg.isFinite()) bearingDeg else 0.0)
+            put("accuracy_meters", if (accuracyMeters.isFinite()) accuracyMeters.toDouble() else 0.0)
             put("out_of_zone", outOfZone)
         }.toString()
         val req = baseRequestBuilder("${credentials.restBaseUrl}/match_players?match_id=eq.$matchId&player_id=eq.$playerId")
@@ -681,7 +848,25 @@ class SupabaseService(
         return execute(req).map { SupabaseCodec.decodeCaptureResult(it) }
     }
 
-    suspend fun finishMatchOnServer(matchId: String, outcome: MatchOutcome): Result<Unit> {
+    suspend fun finishMatchOnServer(
+        matchId: String,
+        outcome: MatchOutcome,
+        actorPlayerId: String? = null
+    ): Result<Unit> {
+        if (!actorPlayerId.isNullOrBlank()) {
+            val rpcPayload = JSONObject().apply {
+                put("p_match_id", matchId)
+                put("p_actor_player_id", actorPlayerId)
+                put("p_outcome", outcome.name)
+            }.toString()
+            val rpcReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/finish_match_on_server")
+                .post(rpcPayload.toRequestBody(jsonMediaType))
+                .build()
+            val rpcRes = execute(rpcReq)
+            if (rpcRes.isSuccess) return Result.success(Unit)
+            if (!isRpcMissingError(rpcRes.exceptionOrNull())) return rpcRes.map { }
+        }
+
         val patch = JSONObject().apply {
             put("status", "FINISHED")
             put("outcome", outcome.name)
@@ -717,20 +902,33 @@ class SupabaseRealtimeSocket(
 ) {
     private val topic = "realtime:manhunt:$sessionCode"
     private val refCounter = AtomicInteger(1)
+    private val reconnectAttempts = AtomicInteger(0)
+    private val isClosed = AtomicBoolean(false)
+
+    @Volatile
     private var webSocket: WebSocket? = null
+    @Volatile
     private var heartbeatJob: Job? = null
+    @Volatile
+    private var reconnectJob: Job? = null
 
     private val _events = MutableSharedFlow<RealtimeMatchEvent>(extraBufferCapacity = 32)
     val events: Flow<RealtimeMatchEvent> = _events.asSharedFlow()
 
     fun connect() {
-        if (!credentials.isConfigured) return
+        if (!credentials.isConfigured || isClosed.get()) return
+        reconnectJob?.cancel()
         val request = Request.Builder()
             .url(credentials.realtimeWebSocketUrl)
             .build()
 
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (isClosed.get()) {
+                    webSocket.close(1000, "Fermé")
+                    return
+                }
+                reconnectAttempts.set(0)
                 sendJoin(webSocket)
                 startHeartbeat(webSocket)
                 _events.tryEmit(RealtimeMatchEvent.Connected(sessionCode))
@@ -742,30 +940,49 @@ class SupabaseRealtimeSocket(
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 heartbeatJob?.cancel()
-                _events.tryEmit(RealtimeMatchEvent.Disconnected)
+                if (!isClosed.get()) {
+                    _events.tryEmit(RealtimeMatchEvent.Disconnected)
+                    scheduleReconnect()
+                }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 heartbeatJob?.cancel()
-                _events.tryEmit(RealtimeMatchEvent.Disconnected)
+                if (!isClosed.get()) {
+                    _events.tryEmit(RealtimeMatchEvent.Disconnected)
+                    scheduleReconnect()
+                }
             }
         })
+    }
+
+    private fun scheduleReconnect() {
+        if (isClosed.get()) return
+        reconnectJob?.cancel()
+        val attempt = reconnectAttempts.incrementAndGet()
+        val backoffMs = when (attempt) {
+            1 -> 2_000L
+            2 -> 4_000L
+            3 -> 8_000L
+            else -> 15_000L
+        }
+        reconnectJob = scope.launch(Dispatchers.IO) {
+            delay(backoffMs)
+            if (!isClosed.get() && isActive) {
+                connect()
+            }
+        }
     }
 
     private fun sendJoin(ws: WebSocket) {
         val pgChanges = JSONArray()
         if (!matchId.isNullOrBlank()) {
+            // Abonnement uniquement à public.matches (jamais public.match_players pour protéger GPS & codes secrets)
             pgChanges.put(JSONObject().apply {
                 put("event", "*")
                 put("schema", "public")
                 put("table", "matches")
                 put("filter", "id=eq.$matchId")
-            })
-            pgChanges.put(JSONObject().apply {
-                put("event", "*")
-                put("schema", "public")
-                put("table", "match_players")
-                put("filter", "match_id=eq.$matchId")
             })
         }
         val joinMsg = JSONObject().apply {
@@ -787,7 +1004,7 @@ class SupabaseRealtimeSocket(
     private fun startHeartbeat(ws: WebSocket) {
         heartbeatJob?.cancel()
         heartbeatJob = scope.launch(Dispatchers.IO) {
-            while (isActive) {
+            while (isActive && !isClosed.get()) {
                 delay(25_000L)
                 val hb = JSONObject().apply {
                     put("topic", "phoenix")
@@ -849,6 +1066,8 @@ class SupabaseRealtimeSocket(
     }
 
     fun close() {
+        isClosed.set(true)
+        reconnectJob?.cancel()
         heartbeatJob?.cancel()
         webSocket?.close(1000, "Fermeture du salon")
         webSocket = null

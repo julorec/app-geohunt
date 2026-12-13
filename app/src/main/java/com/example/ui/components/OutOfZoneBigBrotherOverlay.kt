@@ -26,6 +26,10 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.EmberCoreDark
+import com.example.ui.theme.EmberOrange
+import com.example.ui.theme.HunterCrimson
+import com.example.ui.theme.SparkGold
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -97,6 +101,7 @@ fun OutOfZoneBigBrotherOverlay(
         modifier = modifier
     ) {
         val particles = remember { buildWatchfulEmberParticles() }
+        val reusableEyePath = remember { Path() }
         val infiniteTransition = rememberInfiniteTransition(label = "big_brother_alert_overlay")
 
         val emberClock by infiniteTransition.animateFloat(
@@ -127,9 +132,9 @@ fun OutOfZoneBigBrotherOverlay(
             label = "ember_flicker"
         )
 
-        val crimsonGlow = Color(0xFFEF4444)
-        val emberOrange = Color(0xFFFF7A1A)
-        val sparkGold = Color(0xFFFFC857)
+        val crimsonGlow = HunterCrimson
+        val emberOrange = EmberOrange
+        val sparkGold = SparkGold
 
         Canvas(
             modifier = Modifier
@@ -259,7 +264,8 @@ fun OutOfZoneBigBrotherOverlay(
                         alpha = alpha * 0.88f,
                         outerGlowColor = primaryColor,
                         coreSparkColor = sparkGold,
-                        lookTarget = screenCenter
+                        lookTarget = screenCenter,
+                        eyePath = reusableEyePath
                     )
                 } else {
                     val r = p.sizeDp.dp.toPx() * scale
@@ -293,7 +299,8 @@ private fun DrawScope.drawDiscreetWatchingEye(
     alpha: Float,
     outerGlowColor: Color,
     coreSparkColor: Color,
-    lookTarget: Offset
+    lookTarget: Offset,
+    eyePath: Path
 ) {
     val halfW = widthPx * 0.62f
     val halfH = widthPx * 0.34f
@@ -313,17 +320,16 @@ private fun DrawScope.drawDiscreetWatchingEye(
         center = center
     )
 
-    // Almond eye silhouette
-    val eyePath = Path().apply {
-        moveTo(center.x - halfW, center.y)
-        quadraticTo(center.x, center.y - halfH * 1.65f, center.x + halfW, center.y)
-        quadraticTo(center.x, center.y + halfH * 1.65f, center.x - halfW, center.y)
-        close()
-    }
+    // Almond eye silhouette (reusing Path instance across frames)
+    eyePath.reset()
+    eyePath.moveTo(center.x - halfW, center.y)
+    eyePath.quadraticTo(center.x, center.y - halfH * 1.65f, center.x + halfW, center.y)
+    eyePath.quadraticTo(center.x, center.y + halfH * 1.65f, center.x - halfW, center.y)
+    eyePath.close()
 
     drawPath(
         path = eyePath,
-        color = Color(0xFF1A0808).copy(alpha = alpha * 0.55f)
+        color = EmberCoreDark.copy(alpha = alpha * 0.55f)
     )
     drawPath(
         path = eyePath,

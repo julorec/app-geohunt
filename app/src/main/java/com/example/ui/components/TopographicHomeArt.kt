@@ -13,7 +13,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -140,11 +142,15 @@ fun ManhuntTopoHeroBanner(
         shape = shape,
         modifier = modifier
             .fillMaxWidth()
-            .height(94.dp)
             .border(width = 1.dp, color = SurfaceBorder, shape = shape)
             .clip(shape)
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+                .defaultMinSize(minHeight = 94.dp)
+        ) {
             // 1. Desaturated matte topographic map illustration
             Image(
                 painter = painterResource(id = R.drawable.img_home_topo_hero),
@@ -152,13 +158,13 @@ fun ManhuntTopoHeroBanner(
                 contentScale = ContentScale.Crop,
                 colorFilter = MatteTopoFilter,
                 alpha = 0.72f,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.matchParentSize()
             )
 
             // 2. Calm charcoal readability scrim
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .matchParentSize()
                     .background(
                         Brush.horizontalGradient(
                             0.0f to ObsidianBg.copy(alpha = 0.92f),
@@ -169,7 +175,7 @@ fun ManhuntTopoHeroBanner(
             )
 
             // 3. Subtle low-contrast cartographic radar sweep on the right
-            Canvas(modifier = Modifier.fillMaxSize()) {
+            Canvas(modifier = Modifier.matchParentSize()) {
                 val center = Offset(size.width * 0.85f, size.height * 0.50f)
                 val maxRadius = size.height * 0.43f
                 val hairline = 1.dp.toPx()
