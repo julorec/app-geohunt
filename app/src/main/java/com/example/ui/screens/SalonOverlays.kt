@@ -60,6 +60,7 @@ import com.example.domain.GameMode
 import com.example.domain.GeoPoint
 import com.example.domain.GeoUtils
 import com.example.domain.MatchConfig
+import com.example.domain.MatchLimits
 import com.example.domain.MatchQrCodec
 import com.example.domain.PlayBoundaryMode
 import com.example.domain.SavedPlayZone
@@ -415,24 +416,29 @@ internal fun FullScreenPlayBoundaryEditor(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (config.boundaryMode == PlayBoundaryMode.CIRCLE) {
-                    val safeRadius = config.initialRadiusMeters.toFloat().coerceIn(100f, 2000f)
+                    val radiusStops = MatchLimits.ZONE_RADIUS_STOPS_METERS
+                    val stopIdx = MatchLimits.nearestDoubleStopIndex(radiusStops, config.initialRadiusMeters)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Rayon de la zone", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                        Text("Rayon de la zone (max 20 km)", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                         Text(
                             text = GeoUtils.formatDistance(config.initialRadiusMeters),
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily),
                             color = RunnerEmerald,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     Slider(
-                        value = safeRadius,
-                        onValueChange = { onRadiusChanged(((it / 25f).roundToInt() * 25.0).coerceIn(100.0, 2000.0)) },
-                        valueRange = 100f..2000f,
+                        value = stopIdx.toFloat(),
+                        onValueChange = { rawIdx ->
+                            val idx = rawIdx.roundToInt().coerceIn(0, radiusStops.lastIndex)
+                            onRadiusChanged(radiusStops[idx])
+                        },
+                        valueRange = 0f..radiusStops.lastIndex.toFloat(),
+                        steps = (radiusStops.size - 2).coerceAtLeast(0),
                         colors = SliderDefaults.colors(
                             thumbColor = RunnerEmerald,
                             activeTrackColor = RunnerEmerald

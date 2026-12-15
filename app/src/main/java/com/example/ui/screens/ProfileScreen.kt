@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Check
@@ -34,11 +35,13 @@ import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.Button
@@ -67,14 +70,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
+import com.example.data.auth.AuthSession
 import com.example.data.local.LeaderboardEntryEntity
 import com.example.data.local.PlayerPreferences
 import com.example.data.remote.AppUpdateStatus
 import com.example.data.remote.ServerSyncState
 import com.example.ui.components.PlayerAvatarCircle
 import com.example.ui.theme.ElevatedSlate
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.OledThemeMode
 import com.example.ui.theme.RadarSlate
@@ -87,6 +94,7 @@ import com.example.ui.theme.TacticalAmber
 import com.example.ui.theme.TacticalAmberContainer
 import com.example.ui.theme.TelemetryCyan
 import com.example.ui.theme.TelemetryCyanContainer
+import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
@@ -109,6 +117,9 @@ fun ProfileScreen(
     isCheckingUpdate: Boolean = false,
     onCheckForUpdate: () -> Unit = {},
     onDownloadUpdate: (String) -> Unit = {},
+    authSession: AuthSession? = null,
+    onOpenAccountManager: () -> Unit = {},
+    onSignOut: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var callsignDraft by remember { mutableStateOf(preferences.callsign) }
@@ -170,15 +181,15 @@ fun ProfileScreen(
             item {
                 Surface(
                     color = RadarSlate,
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, SurfaceBorder, RoundedCornerShape(22.dp))
-                        .clip(RoundedCornerShape(22.dp))
+                        .border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable { onOpenLeaderboard() }
                         .testTag("profile_open_leaderboard")
                 ) {
-                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -186,19 +197,21 @@ fun ProfileScreen(
                         ) {
                             Surface(
                                 color = RunnerEmeraldContainer,
-                                shape = RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier.border(
                                     1.dp,
-                                    RunnerEmerald.copy(alpha = 0.55f),
-                                    RoundedCornerShape(20.dp)
+                                    RunnerEmerald.copy(alpha = 0.5f),
+                                    RoundedCornerShape(8.dp)
                                 )
                             ) {
                                 Text(
-                                    text = "Niveau $level · $rankTitle",
-                                    style = MaterialTheme.typography.labelLarge,
+                                    text = "NIV $level · ${rankTitle.uppercase()}",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = MonoFontFamily,
+                                        fontWeight = FontWeight.Bold
+                                    ),
                                     color = RunnerEmerald,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
 
@@ -228,9 +241,130 @@ fun ProfileScreen(
 
                         Text(
                             text = "$xpInLevel / 100 XP vers le niveau ${level + 1}",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
                             color = TextSecondary
                         )
+                    }
+                }
+            }
+
+            // Account & Security Manager card
+            if (authSession != null) {
+                item {
+                    val isGuest = !authSession.hasLinkedEmail
+                    Text(
+                        text = if (isGuest) "SAUVEGARDE DU COMPTE" else "COMPTE & SÉCURITÉ",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = MonoFontFamily,
+                            letterSpacing = 0.9.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = TextMuted,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        color = RadarSlate,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                1.dp,
+                                if (isGuest) TacticalAmber.copy(alpha = 0.45f) else SurfaceBorder,
+                                RoundedCornerShape(14.dp)
+                            )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ProfileIconBadge(
+                                    icon = Icons.Default.Security,
+                                    tint = if (isGuest) TacticalAmber else RunnerEmerald,
+                                    bg = ElevatedSlate
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = when {
+                                            authSession.hasLinkedEmail -> authSession.email
+                                            !authSession.pendingEmail.isNullOrBlank() -> "En attente : ${authSession.pendingEmail}"
+                                            else -> "Compte invité · Non sauvegardé"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = when {
+                                            authSession.hasLinkedEmail && authSession.emailConfirmed ->
+                                                "Email vérifié · Récupération active"
+                                            authSession.hasLinkedEmail ->
+                                                "Compte connecté · Email de récupération"
+                                            !authSession.pendingEmail.isNullOrBlank() ->
+                                                "Cliquez sur le lien reçu par email pour activer la sauvegarde"
+                                            else ->
+                                                "Ajoutez un email pour conserver votre compte et vos scores"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Button(
+                                    onClick = onOpenAccountManager,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = RunnerEmerald,
+                                        contentColor = ObsidianBg
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("profile_manage_account_button")
+                                ) {
+                                    Icon(Icons.Default.ManageAccounts, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isGuest) "Ajouter un email" else "Gérer le compte",
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+
+                                if (!isGuest) {
+                                    OutlinedButton(
+                                        onClick = onSignOut,
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                        modifier = Modifier
+                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag("profile_sign_out_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                                            contentDescription = "Se déconnecter",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -238,18 +372,22 @@ fun ProfileScreen(
             // Callsign card
             item {
                 Text(
-                    text = "Identité",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = TextSecondary,
+                    text = "IDENTITÉ",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = MonoFontFamily,
+                        letterSpacing = 0.9.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = TextMuted,
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
                 Spacer(Modifier.height(8.dp))
                 Surface(
                     color = RadarSlate,
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, SurfaceBorder, RoundedCornerShape(20.dp))
+                        .border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp))
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Row(
@@ -402,18 +540,22 @@ fun ProfileScreen(
             // Preferences card
             item {
                 Text(
-                    text = "Préférences",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = TextSecondary,
+                    text = "PRÉFÉRENCES",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = MonoFontFamily,
+                        letterSpacing = 0.9.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = TextMuted,
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
                 Spacer(Modifier.height(8.dp))
                 Surface(
                     color = RadarSlate,
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, SurfaceBorder, RoundedCornerShape(20.dp))
+                        .border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp))
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         PrefSwitchRow(
@@ -508,7 +650,7 @@ fun ProfileScreen(
 
             // Collapsible Rules accordion card
             item {
-                val rulesShape = RoundedCornerShape(20.dp)
+                val rulesShape = RoundedCornerShape(14.dp)
                 Surface(
                     color = RadarSlate,
                     shape = rulesShape,
@@ -569,7 +711,7 @@ fun ProfileScreen(
                                 ManualItem(
                                     number = "2",
                                     title = "Révélation périodique des fuyards",
-                                    body = "La position des fuyards reste affichée de manière fixe avec leur photo et pseudo jusqu'à l'actualisation suivante (intervalle réglable dans le salon)."
+                                    body = "La position des fuyards reste affichée de manière fixe avec leur photo et pseudo jusqu'à l'actualisation suivante (jusqu'à 15 min d'intervalle)."
                                 )
                                 HorizontalDivider(color = SurfaceBorder)
                                 ManualItem(
@@ -581,7 +723,7 @@ fun ProfileScreen(
                                 ManualItem(
                                     number = "4",
                                     title = "Limite de jeu & mode Tempête",
-                                    body = "Jouez sans zone (libre), en Rond, Polygone ou Tempête rétrécissante. Sortir d'une zone définie révèle immédiatement votre position aux chasseurs."
+                                    body = "Jouez sans zone (libre), en Rond (jusqu'à 20 km), Polygone ou Tempête rétrécissante. Sortir d'une zone définie révèle immédiatement votre position aux chasseurs."
                                 )
                             }
                         }
@@ -592,9 +734,13 @@ fun ProfileScreen(
             // Application version & Supabase update status card
             item {
                 Text(
-                    text = "Application",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = TextSecondary,
+                    text = "APPLICATION",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = MonoFontFamily,
+                        letterSpacing = 0.9.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = TextMuted,
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
                 Spacer(Modifier.height(8.dp))
@@ -605,13 +751,13 @@ fun ProfileScreen(
                 }
                 Surface(
                     color = RadarSlate,
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .border(
                             1.dp,
                             if (availableInfo != null) RunnerEmerald.copy(alpha = 0.5f) else SurfaceBorder,
-                            RoundedCornerShape(20.dp)
+                            RoundedCornerShape(14.dp)
                         )
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -700,16 +846,17 @@ fun ProfileScreen(
 private fun ProfileIconBadge(
     icon: ImageVector,
     tint: Color,
-    bg: Color
+    @Suppress("UNUSED_PARAMETER") bg: Color
 ) {
     Box(
         modifier = Modifier
             .size(38.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(bg),
+            .background(ElevatedSlate)
+            .border(1.dp, SurfaceBorder, RoundedCornerShape(10.dp)),
         contentAlignment = Alignment.Center
     ) {
-        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
     }
 }
 

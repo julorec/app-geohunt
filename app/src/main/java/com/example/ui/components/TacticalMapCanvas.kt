@@ -887,6 +887,23 @@ fun PlayBoundaryEditorMap(
         }
     }
 
+    LaunchedEffect(radiusMeters, boundaryMode) {
+        if (boundaryMode == PlayBoundaryMode.CIRCLE && radiusMeters > 0.0) {
+            val targetZoom = when {
+                radiusMeters >= 15_000.0 -> 9.6
+                radiusMeters >= 10_000.0 -> 10.2
+                radiusMeters >= 5_000.0 -> 11.2
+                radiusMeters >= 3_000.0 -> 12.0
+                radiusMeters >= 1_500.0 -> 13.0
+                radiusMeters >= 750.0 -> 14.0
+                else -> 14.8
+            }
+            if (zoom > targetZoom + 0.35 || zoom < targetZoom - 2.2) {
+                zoom = targetZoom.coerceIn(MIN_MAP_ZOOM, MAX_MAP_ZOOM)
+            }
+        }
+    }
+
     val latestCenter by rememberUpdatedState(cameraCenter)
     val latestZoom by rememberUpdatedState(zoom)
     val latestRotation by rememberUpdatedState(targetRotationDeg)

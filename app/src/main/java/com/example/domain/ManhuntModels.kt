@@ -92,6 +92,72 @@ enum class StormShrinkMode(val labelFr: String) {
     WAVES("Par vagues")
 }
 
+object MatchLimits {
+    const val MIN_PING_INTERVAL_SECONDS = 10
+    const val MAX_PING_INTERVAL_SECONDS = 900 // 15 min
+    const val MIN_STORM_WAVE_INTERVAL_SECONDS = 30
+    const val MAX_STORM_WAVE_INTERVAL_SECONDS = 900 // 15 min
+    const val MIN_HEAD_START_SECONDS = 0
+    const val MAX_HEAD_START_SECONDS = 900 // 15 min
+    const val MIN_DURATION_MINUTES = 2
+    const val MAX_DURATION_MINUTES = 120
+    const val MIN_DURATION_SECONDS = MIN_DURATION_MINUTES * 60
+    const val MAX_DURATION_SECONDS = MAX_DURATION_MINUTES * 60 // 120 min (2 h)
+    const val MIN_ZONE_RADIUS_METERS = 100.0
+    const val MAX_ZONE_RADIUS_METERS = 20_000.0 // 20 km
+    const val MIN_STORM_MIN_RADIUS_METERS = 50.0
+    const val MAX_STORM_MIN_RADIUS_METERS = 10_000.0 // 10 km
+
+    val PING_INTERVAL_STOPS = listOf(15, 30, 45, 60, 90, 120, 180, 240, 300, 360, 420, 480, 540, 600, 720, 900)
+    val STORM_WAVE_INTERVAL_STOPS = listOf(30, 45, 60, 90, 120, 180, 240, 300, 360, 420, 480, 540, 600, 720, 900)
+    val HEAD_START_STOPS = listOf(0, 15, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600, 720, 900)
+    val DURATION_MINUTES_STOPS = listOf(5, 10, 15, 20, 30, 45, 60, 75, 90, 120)
+    val ZONE_RADIUS_STOPS_METERS = listOf(
+        100.0, 150.0, 200.0, 300.0, 400.0, 500.0, 750.0,
+        1_000.0, 1_500.0, 2_000.0, 3_000.0, 4_000.0, 5_000.0,
+        7_500.0, 10_000.0, 15_000.0, 20_000.0
+    )
+    val STORM_MIN_RADIUS_STOPS_METERS = listOf(
+        50.0, 75.0, 100.0, 150.0, 200.0, 300.0, 500.0, 750.0,
+        1_000.0, 1_500.0, 2_000.0, 3_000.0, 5_000.0, 7_500.0, 10_000.0
+    )
+
+    fun nearestIntStopIndex(stops: List<Int>, value: Int): Int {
+        if (stops.isEmpty()) return 0
+        var bestIdx = 0
+        var bestDiff = kotlin.math.abs(stops[0] - value)
+        for (i in 1 until stops.size) {
+            val diff = kotlin.math.abs(stops[i] - value)
+            if (diff < bestDiff) {
+                bestDiff = diff
+                bestIdx = i
+            }
+        }
+        return bestIdx
+    }
+
+    fun nearestDoubleStopIndex(stops: List<Double>, value: Double): Int {
+        if (stops.isEmpty()) return 0
+        var bestIdx = 0
+        var bestDiff = kotlin.math.abs(stops[0] - value)
+        for (i in 1 until stops.size) {
+            val diff = kotlin.math.abs(stops[i] - value)
+            if (diff < bestDiff) {
+                bestDiff = diff
+                bestIdx = i
+            }
+        }
+        return bestIdx
+    }
+
+    fun formatIntervalShort(seconds: Int): String = when {
+        seconds <= 0 -> "0s"
+        seconds < 60 -> "${seconds}s"
+        seconds % 60 == 0 -> "${seconds / 60} min"
+        else -> "${seconds / 60}m ${seconds % 60}s"
+    }
+}
+
 data class MatchConfig(
     val arenaId: Long = 0L,
     val arenaName: String = "Secteur libre",
@@ -243,10 +309,14 @@ object MatchQrCodec {
             val lat = parts[3].toDoubleOrNull()?.takeIf { it.isFinite() && it in -90.0..90.0 } ?: return null
             val lon = parts[4].toDoubleOrNull()?.takeIf { it.isFinite() && it in -180.0..180.0 } ?: return null
             val mode = PlayBoundaryMode.entries.firstOrNull { it.name == parts[5] } ?: PlayBoundaryMode.NONE
-            val radius = parts[6].toDoubleOrNull()?.takeIf { it.isFinite() }?.coerceIn(100.0, 3000.0) ?: 500.0
-            val duration = parts[7].toIntOrNull()?.coerceIn(120, 3600) ?: 600
-            val ping = parts[8].toIntOrNull()?.coerceIn(10, 180) ?: 30
-            val headStart = parts[9].toIntOrNull()?.coerceIn(0, 180) ?: 20
+            val radius = parts[6].toDoubleOrNull()?.takeIf { it.isFinite() }
+                ?.coerceIn(MatchLimits.MIN_ZONE_RADIUS_METERS, MatchLimits.MAX_ZONE_RADIUS_METERS) ?: 500.0
+            val duration = parts[7].toIntOrNull()
+                ?.coerceIn(MatchLimits.MIN_DURATION_SECONDS, MatchLimits.MAX_DURATION_SECONDS) ?: 600
+            val ping = parts[8].toIntOrNull()
+                ?.coerceIn(MatchLimits.MIN_PING_INTERVAL_SECONDS, MatchLimits.MAX_PING_INTERVAL_SECONDS) ?: 30
+            val headStart = parts[9].toIntOrNull()
+                ?.coerceIn(MatchLimits.MIN_HEAD_START_SECONDS, MatchLimits.MAX_HEAD_START_SECONDS) ?: 20
             val shrink = parts[10] == "1"
             val convert = parts[11] == "1"
             val poly = if (parts.size >= 13 && parts[12].isNotBlank()) {
@@ -276,7 +346,8 @@ object MatchQrCodec {
             val stormMode = parts.getOrNull(16)?.let { s ->
                 StormShrinkMode.entries.firstOrNull { it.name == s }
             } ?: StormShrinkMode.WAVES
-            val stormWaveInterval = parts.getOrNull(17)?.toIntOrNull()?.coerceIn(30, 300) ?: 120
+            val stormWaveInterval = parts.getOrNull(17)?.toIntOrNull()
+                ?.coerceIn(MatchLimits.MIN_STORM_WAVE_INTERVAL_SECONDS, MatchLimits.MAX_STORM_WAVE_INTERVAL_SECONDS) ?: 120
             val stormShrinkPercent = parts.getOrNull(18)?.toIntOrNull()?.coerceIn(5, 30) ?: 15
             val stormMinRadius = parts.getOrNull(19)?.toDoubleOrNull()
                 ?.takeIf { it.isFinite() }

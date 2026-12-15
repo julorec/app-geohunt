@@ -293,11 +293,11 @@ object SupabaseCodec {
         val myRole = players.firstOrNull { it.playerId == localPlayerId }?.role ?: PlayerRole.RUNNER
         val guestRole = players.firstOrNull { !it.isHost && it.playerId != hostPlayerId }?.role ?: PlayerRole.RUNNER
         val initialRadius = row.optDouble("initial_radius_meters", 500.0)
-            .takeIf { it.isFinite() }?.coerceIn(50.0, 10_000.0) ?: 500.0
+            .takeIf { it.isFinite() }?.coerceIn(50.0, 20_000.0) ?: 500.0
         val stormMode = StormShrinkMode.entries.firstOrNull {
             it.name == row.optString("storm_shrink_mode", StormShrinkMode.WAVES.name)
         } ?: StormShrinkMode.WAVES
-        val stormWaveInterval = row.optInt("storm_wave_interval_seconds", 120).coerceIn(30, 300)
+        val stormWaveInterval = row.optInt("storm_wave_interval_seconds", 120).coerceIn(30, 900)
         val stormShrinkPercent = row.optInt("storm_shrink_percent", 15).coerceIn(5, 30)
         val stormMinRadius = row.optDouble("storm_min_radius_meters", 100.0)
             .takeIf { it.isFinite() }
@@ -318,8 +318,8 @@ object SupabaseCodec {
             playerCallsign = localCallsign,
             lobbyPlayers = roster,
             durationSeconds = row.optInt("duration_seconds", 600).coerceIn(60, 7200),
-            headStartSeconds = row.optInt("head_start_seconds", 20).coerceIn(0, 300),
-            pingIntervalSeconds = row.optInt("ping_interval_seconds", 30).coerceIn(10, 300),
+            headStartSeconds = row.optInt("head_start_seconds", 20).coerceIn(0, 900),
+            pingIntervalSeconds = row.optInt("ping_interval_seconds", 30).coerceIn(10, 900),
             boundaryMode = mode,
             initialRadiusMeters = initialRadius,
             boundaryPolygon = poly,

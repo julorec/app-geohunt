@@ -45,10 +45,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.domain.GameMode
 import com.example.domain.GeoUtils
 import com.example.domain.LobbyPlayer
 import com.example.domain.MatchConfig
+import com.example.domain.MatchLimits
 import com.example.domain.PlayBoundaryMode
 import com.example.domain.PlayerRole
 import com.example.domain.StormShrinkMode
@@ -56,6 +58,7 @@ import com.example.ui.components.PlayerAvatarCircle
 import com.example.ui.theme.ElevatedSlate
 import com.example.ui.theme.HunterCrimson
 import com.example.ui.theme.HunterCrimsonContainer
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.RadarSlate
 import com.example.ui.theme.RunnerEmerald
 import com.example.ui.theme.RunnerEmeraldContainer
@@ -221,12 +224,22 @@ internal fun SalonSettingsCard(
     onDurationChange: (Int) -> Unit,
     onHeadStartChange: (Int) -> Unit
 ) {
+    val pingStops = MatchLimits.PING_INTERVAL_STOPS
+    val pingIndex = MatchLimits.nearestIntStopIndex(pingStops, config.pingIntervalSeconds)
+
+    val durationStops = MatchLimits.DURATION_MINUTES_STOPS
+    val durationMin = (config.durationSeconds / 60).coerceIn(durationStops.first(), durationStops.last())
+    val durationIndex = MatchLimits.nearestIntStopIndex(durationStops, durationMin)
+
+    val headStartStops = MatchLimits.HEAD_START_STOPS
+    val headStartIndex = MatchLimits.nearestIntStopIndex(headStartStops, config.headStartSeconds)
+
     Surface(
         color = RadarSlate,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, SurfaceBorder, RoundedCornerShape(20.dp))
+            .border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp))
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             SalonSliderSetting(
@@ -234,52 +247,58 @@ internal fun SalonSettingsCard(
                 iconTint = TacticalAmber,
                 iconBg = TacticalAmberContainer,
                 title = "Intervalle de révélation",
-                valueText = if (config.pingIntervalSeconds >= 60 && config.pingIntervalSeconds % 60 == 0) {
-                    "${config.pingIntervalSeconds / 60}m"
-                } else {
-                    "${config.pingIntervalSeconds}s"
-                },
-                value = config.pingIntervalSeconds.toFloat(),
-                range = 15f..120f,
-                steps = 6,
+                valueText = MatchLimits.formatIntervalShort(config.pingIntervalSeconds),
+                value = pingIndex.toFloat(),
+                range = 0f..(pingStops.lastIndex.toFloat()),
+                steps = (pingStops.size - 2).coerceAtLeast(0),
                 enabled = config.isHost,
-                onValueChange = { onPingIntervalChange(((it / 15f).roundToInt() * 15).coerceIn(15, 120)) }
+                onValueChange = { raw ->
+                    val idx = raw.roundToInt().coerceIn(0, pingStops.lastIndex)
+                    onPingIntervalChange(pingStops[idx])
+                }
             )
 
             HorizontalDivider(color = SurfaceBorder)
 
+            val durationDisplay = if (durationMin >= 60 && durationMin % 60 == 0) {
+                "${durationMin / 60} h"
+            } else if (durationMin > 60) {
+                "${durationMin / 60}h${(durationMin % 60).toString().padStart(2, '0')}"
+            } else {
+                "$durationMin min"
+            }
             SalonSliderSetting(
                 icon = Icons.Default.Timer,
                 iconTint = RunnerEmerald,
                 iconBg = RunnerEmeraldContainer,
                 title = "Durée de la partie",
-                valueText = "${config.durationSeconds / 60} min",
-                value = (config.durationSeconds / 60).toFloat(),
-                range = 5f..30f,
-                steps = 4,
+                valueText = durationDisplay,
+                value = durationIndex.toFloat(),
+                range = 0f..(durationStops.lastIndex.toFloat()),
+                steps = (durationStops.size - 2).coerceAtLeast(0),
                 enabled = config.isHost,
-                onValueChange = { onDurationChange(((it / 5f).roundToInt() * 5).coerceIn(5, 30)) }
+                onValueChange = { raw ->
+                    val idx = raw.roundToInt().coerceIn(0, durationStops.lastIndex)
+                    onDurationChange(durationStops[idx])
+                }
             )
 
             HorizontalDivider(color = SurfaceBorder)
 
-            val headStartDisplay = when {
-                config.headStartSeconds == 0 -> "0s"
-                config.headStartSeconds < 60 -> "${config.headStartSeconds}s"
-                config.headStartSeconds % 60 == 0 -> "${config.headStartSeconds / 60} min"
-                else -> "${config.headStartSeconds / 60}m ${config.headStartSeconds % 60}s"
-            }
             SalonSliderSetting(
                 icon = Icons.Default.DirectionsRun,
                 iconTint = TelemetryCyan,
                 iconBg = TelemetryCyanContainer,
-                title = "Avance",
-                valueText = headStartDisplay,
-                value = config.headStartSeconds.coerceIn(0, 180).toFloat(),
-                range = 0f..180f,
-                steps = 17,
+                title = "Avance des fuyards",
+                valueText = MatchLimits.formatIntervalShort(config.headStartSeconds),
+                value = headStartIndex.toFloat(),
+                range = 0f..(headStartStops.lastIndex.toFloat()),
+                steps = (headStartStops.size - 2).coerceAtLeast(0),
                 enabled = config.isHost,
-                onValueChange = { onHeadStartChange(((it / 10f).roundToInt() * 10).coerceIn(0, 180)) }
+                onValueChange = { raw ->
+                    val idx = raw.roundToInt().coerceIn(0, headStartStops.lastIndex)
+                    onHeadStartChange(headStartStops[idx])
+                }
             )
         }
     }
@@ -297,10 +316,10 @@ internal fun SalonGameModeCard(
     val activeGameMode = config.gameMode
     Surface(
         color = RadarSlate,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, SurfaceBorder, RoundedCornerShape(20.dp))
+            .border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp))
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -420,30 +439,26 @@ internal fun SalonGameModeCard(
                     }
 
                     if (config.stormShrinkMode == StormShrinkMode.WAVES) {
-                        val waveSec = config.stormWaveIntervalSeconds.coerceIn(30, 300)
-                        val waveLabel = when {
-                            waveSec < 60 -> "${waveSec}s"
-                            waveSec % 60 == 0 -> "${waveSec / 60} min"
-                            else -> "${waveSec / 60}m ${waveSec % 60}s"
-                        }
+                        val waveStops = MatchLimits.STORM_WAVE_INTERVAL_STOPS
+                        val waveIndex = MatchLimits.nearestIntStopIndex(waveStops, config.stormWaveIntervalSeconds)
                         SalonSliderSetting(
                             icon = Icons.Default.Timer,
                             iconTint = StormViolet,
                             iconBg = StormVioletContainer,
                             title = "Délai entre vagues",
-                            valueText = waveLabel,
-                            value = waveSec.toFloat(),
-                            range = 30f..300f,
-                            steps = 17,
+                            valueText = MatchLimits.formatIntervalShort(config.stormWaveIntervalSeconds),
+                            value = waveIndex.toFloat(),
+                            range = 0f..(waveStops.lastIndex.toFloat()),
+                            steps = (waveStops.size - 2).coerceAtLeast(0),
                             enabled = config.isHost,
                             onValueChange = { raw ->
-                                val snapped = ((raw / 15f).roundToInt() * 15).coerceIn(30, 300)
-                                onStormWaveIntervalChange(snapped)
+                                val idx = raw.roundToInt().coerceIn(0, waveStops.lastIndex)
+                                onStormWaveIntervalChange(waveStops[idx])
                             }
                         )
                         Text(
-                            text = "Chaque vague rétrécit la zone pendant 1 min, puis attend ce délai avant la suivante.",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "Chaque vague rétrécit la zone pendant 1 min, puis attend ce délai avant la suivante (max 15 min).",
+                            style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
 
@@ -468,11 +483,16 @@ internal fun SalonGameModeCard(
 
                     HorizontalDivider(color = SurfaceBorder)
 
-                    val maxMinRadius = (config.initialRadiusMeters - 50.0)
-                        .coerceIn(75.0, 1000.0)
-                    val snappedMaxMin = ((maxMinRadius / 25.0).toInt() * 25.0).coerceAtLeast(75.0)
-                    val currentMinRadius = config.stormMinRadiusMeters.coerceIn(50.0, snappedMaxMin)
-                    val minRadiusSteps = (((snappedMaxMin - 50.0) / 25.0).roundToInt() - 1).coerceAtLeast(0)
+                    val maxAllowedMinRadius = (config.initialRadiusMeters - 50.0)
+                        .coerceIn(MatchLimits.MIN_STORM_MIN_RADIUS_METERS, MatchLimits.MAX_STORM_MIN_RADIUS_METERS)
+                    val availableMinStops = MatchLimits.STORM_MIN_RADIUS_STOPS_METERS
+                        .filter { it <= maxAllowedMinRadius }
+                        .ifEmpty { listOf(MatchLimits.MIN_STORM_MIN_RADIUS_METERS) }
+                    val minRadiusIndex = MatchLimits.nearestDoubleStopIndex(
+                        availableMinStops,
+                        config.stormMinRadiusMeters.coerceIn(availableMinStops.first(), availableMinStops.last())
+                    )
+                    val currentMinRadius = availableMinStops[minRadiusIndex]
 
                     SalonSliderSetting(
                         icon = Icons.Default.MyLocation,
@@ -480,13 +500,13 @@ internal fun SalonGameModeCard(
                         iconBg = StormVioletContainer,
                         title = "Taille minimale de zone",
                         valueText = GeoUtils.formatDistance(currentMinRadius),
-                        value = currentMinRadius.toFloat(),
-                        range = 50f..snappedMaxMin.toFloat(),
-                        steps = minRadiusSteps,
-                        enabled = config.isHost,
+                        value = minRadiusIndex.toFloat(),
+                        range = 0f..(availableMinStops.lastIndex.coerceAtLeast(1).toFloat()),
+                        steps = (availableMinStops.size - 2).coerceAtLeast(0),
+                        enabled = config.isHost && availableMinStops.size > 1,
                         onValueChange = { raw ->
-                            val snapped = ((raw / 25f).roundToInt() * 25.0).coerceIn(50.0, snappedMaxMin)
-                            onStormMinRadiusChange(snapped)
+                            val idx = raw.roundToInt().coerceIn(0, availableMinStops.lastIndex)
+                            onStormMinRadiusChange(availableMinStops[idx])
                         }
                     )
                 }
@@ -603,10 +623,13 @@ internal fun SalonBoundaryCard(
 @Composable
 internal fun SectionLabel(text: String) {
     Text(
-        text = text,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
-        color = TextSecondary,
+        text = text.uppercase(),
+        style = MaterialTheme.typography.labelMedium.copy(
+            fontFamily = MonoFontFamily,
+            letterSpacing = 0.9.sp,
+            fontWeight = FontWeight.Bold
+        ),
+        color = TextMuted,
         modifier = Modifier.padding(horizontal = 4.dp)
     )
 }
@@ -615,16 +638,17 @@ internal fun SectionLabel(text: String) {
 internal fun SalonIconBadge(
     icon: ImageVector,
     tint: Color,
-    bg: Color
+    @Suppress("UNUSED_PARAMETER") bg: Color
 ) {
     Box(
         modifier = Modifier
-            .size(42.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(bg),
+            .size(38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(ElevatedSlate)
+            .border(1.dp, SurfaceBorder, RoundedCornerShape(10.dp)),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
     }
 }
 
@@ -637,21 +661,21 @@ internal fun SalonCodePillButton(
 ) {
     Surface(
         color = ElevatedSlate,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         modifier = modifier
-            .defaultMinSize(minHeight = 52.dp)
-            .border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp))
-            .clip(RoundedCornerShape(14.dp))
+            .defaultMinSize(minHeight = 50.dp)
+            .border(1.dp, SurfaceBorder, RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 13.dp),
+                .padding(horizontal = 10.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
-            Icon(icon, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(20.dp))
+            Icon(icon, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(19.dp))
             Spacer(Modifier.width(6.dp))
             Text(
                 text = label,
@@ -687,7 +711,7 @@ internal fun SalonSliderSetting(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .weight(1f)
                     .padding(end = 8.dp)
@@ -695,23 +719,28 @@ internal fun SalonSliderSetting(
                 SalonIconBadge(icon = icon, tint = iconTint, bg = iconBg)
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = TextPrimary
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Surface(
                 color = ElevatedSlate,
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.border(1.dp, SurfaceBorder, RoundedCornerShape(8.dp))
             ) {
                 Text(
                     text = valueText,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontFamily = MonoFontFamily,
+                        fontWeight = FontWeight.Bold
+                    ),
                     color = iconTint,
-                    fontWeight = FontWeight.ExtraBold,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
                 )
             }
         }

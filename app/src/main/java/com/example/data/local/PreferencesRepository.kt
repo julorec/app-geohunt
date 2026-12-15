@@ -116,6 +116,20 @@ class PreferencesRepository(private val context: Context) {
         return context.dataStore.data.first()[Keys.CALLSIGN_CUSTOMIZED] ?: false
     }
 
+    suspend fun setAuthenticatedPlayerId(userId: String) {
+        val cleaned = userId.trim()
+        if (cleaned.isBlank()) return
+        context.dataStore.edit { prefs ->
+            prefs[Keys.PLAYER_ID] = cleaned
+        }
+    }
+
+    suspend fun clearAuthenticatedPlayerId() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.PLAYER_ID)
+        }
+    }
+
     suspend fun setCallsign(callsign: String, customized: Boolean = true) {
         val cleaned = callsign.trim().take(20).ifBlank { CallsignGenerator.generate() }
         context.dataStore.edit { prefs ->

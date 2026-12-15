@@ -23,6 +23,10 @@ class ManhuntRepository(
 
     suspend fun getOrCreatePlayerId(): String = prefsRepo.getOrCreatePlayerId()
 
+    suspend fun setAuthenticatedPlayerId(userId: String) = prefsRepo.setAuthenticatedPlayerId(userId)
+
+    suspend fun clearAuthenticatedPlayerId() = prefsRepo.clearAuthenticatedPlayerId()
+
     suspend fun getOrCreateCallsign(): String = prefsRepo.getOrCreateCallsign()
 
     suspend fun isCallsignCustomized(): Boolean = prefsRepo.isCallsignCustomized()

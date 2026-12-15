@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -77,6 +78,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -86,9 +88,12 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.auth.AuthState
 import com.example.data.remote.AppUpdateStatus
 import com.example.ui.components.JoinViaQrFullScreen
+import com.example.ui.screens.AccountManagerScreen
 import com.example.ui.screens.ActiveMatchScreen
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.LeaderboardAndHistoryScreen
 import com.example.ui.screens.LobbyScreen
 import com.example.ui.screens.MandatoryUpdateFullScreen
@@ -112,6 +117,7 @@ private const val ROUTE_LOBBY = "lobby"
 private const val ROUTE_JOIN = "join"
 private const val ROUTE_SALON = "salon"
 private const val ROUTE_PROFILE = "profile"
+private const val ROUTE_ACCOUNT_MANAGER = "account_manager"
 private const val ROUTE_RANKING = "ranking"
 
 private data class NavTab(
@@ -128,15 +134,19 @@ private val TopTabs = listOf(
 )
 
 class MainActivity : ComponentActivity() {
+    private lateinit var manhuntViewModel: ManhuntViewModel
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
+        manhuntViewModel = ViewModelProvider(this)[ManhuntViewModel::class.java]
+        intent?.data?.let { manhuntViewModel.handleAuthDeepLink(it) }
+
         setContent {
-            val viewModel: ManhuntViewModel = viewModel()
-            val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+            val preferences by manhuntViewModel.preferences.collectAsStateWithLifecycle()
             val deviceSupportsOled = remember { OledDisplaySupport.isOledSupported(this@MainActivity) }
             val isOledEnabled = OledDisplaySupport.resolveOledEnabled(
                 mode = preferences.oledThemeMode,
@@ -144,15 +154,23 @@ class MainActivity : ComponentActivity() {
             )
             SideEffect {
                 window.decorView.setBackgroundColor(
-                    if (isOledEnabled) AndroidColor.BLACK else 0xFF121314.toInt()
+                    if (isOledEnabled) AndroidColor.BLACK else 0xFF0E1012.toInt()
                 )
             }
             ManhuntTheme(isOled = isOledEnabled) {
                 ManhuntApp(
-                    viewModel = viewModel,
+                    viewModel = manhuntViewModel,
                     deviceSupportsOled = deviceSupportsOled
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (::manhuntViewModel.isInitialized) {
+            intent.data?.let { manhuntViewModel.handleAuthDeepLink(it) }
         }
     }
 }
@@ -176,6 +194,11 @@ fun ManhuntApp(
     val liveMatch by viewModel.liveMatch.collectAsStateWithLifecycle()
     val serverSyncState by viewModel.serverSyncState.collectAsStateWithLifecycle()
     val lobbySyncMessage by viewModel.lobbySyncMessage.collectAsStateWithLifecycle()
+    val authState by viewModel.authState.collectAsStateWithLifecycle()
+    val authBusy by viewModel.authBusy.collectAsStateWithLifecycle()
+    val authError by viewModel.authError.collectAsStateWithLifecycle()
+    val authInfoMessage by viewModel.authInfoMessage.collectAsStateWithLifecycle()
+    val pendingConfirmationEmail by viewModel.pendingConfirmationEmail.collectAsStateWithLifecycle()
     val appUpdateStatus by viewModel.appUpdateStatus.collectAsStateWithLifecycle()
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
     val updateBannerDismissed by viewModel.updateBannerDismissed.collectAsStateWithLifecycle()
@@ -192,6 +215,59 @@ fun ManhuntApp(
         }
     }
 
+    // 1. Bloque l'application en plein écran si la version locale est inférieure au minimum requis sur Supabase
+    val blockedUpdate = appUpdateStatus as? AppUpdateStatus.RequiredBlocked
+    if (blockedUpdate != null) {
+        MandatoryUpdateFullScreen(
+            info = blockedUpdate.info,
+            currentVersionName = BuildConfig.VERSION_NAME,
+            currentVersionCode = BuildConfig.APP_VERSION_CODE,
+            isChecking = isCheckingUpdate,
+            onDownloadClick = openDownloadUrl,
+            onRecheckClick = viewModel::checkForAppUpdate
+        )
+        return
+    }
+
+    // 2. Authentification sécurisée (accessible même en intérieur avant le verrouillage GPS)
+    when (val currentAuth = authState) {
+        AuthState.Loading -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(ObsidianBg),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = RunnerEmerald, strokeWidth = 2.5.dp)
+            }
+            return
+        }
+        AuthState.Unauthenticated,
+        is AuthState.RecoveryPending -> {
+            AuthScreen(
+                authState = currentAuth,
+                isSupabaseConfigured = viewModel.isSupabaseConfigured,
+                isBusy = authBusy,
+                errorMessage = authError,
+                infoMessage = authInfoMessage,
+                pendingConfirmationEmail = pendingConfirmationEmail,
+                onQuickStart = viewModel::startQuickAccount,
+                onSignIn = viewModel::signInWithEmail,
+                onSignUp = viewModel::signUpWithEmail,
+                onSendRecoveryEmail = viewModel::sendPasswordRecoveryEmail,
+                onVerifyRecoveryCode = viewModel::verifyRecoveryCode,
+                onCompletePasswordRecovery = viewModel::completePasswordRecovery,
+                onCancelRecovery = viewModel::cancelPasswordRecovery,
+                onResendConfirmation = viewModel::resendSignupConfirmation,
+                onClearMessages = viewModel::clearAuthFeedback
+            )
+            return
+        }
+        is AuthState.Authenticated -> Unit
+    }
+
+    val authenticatedSession = (authState as AuthState.Authenticated).session
+
     val startupPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { perms ->
@@ -200,8 +276,8 @@ fun ManhuntApp(
         viewModel.onLocationPermissionResult(granted)
     }
 
-    // Demande automatiquement la permission GPS au démarrage de l'application
-    LaunchedEffect(Unit) {
+    // Demande automatiquement la permission GPS une fois authentifié
+    LaunchedEffect(authenticatedSession.userId) {
         viewModel.refreshGpsStatus()
         if (!hasPermission) {
             startupPermissionLauncher.launch(
@@ -227,7 +303,7 @@ fun ManhuntApp(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Le GPS est obligatoire pour accéder et jouer
+    // 3. Le GPS est obligatoire pour accéder au terrain et jouer
     if (!hasPermission || !isSystemGpsEnabled) {
         GpsRequiredGateScreen(
             hasPermission = hasPermission,
@@ -276,20 +352,6 @@ fun ManhuntApp(
         }
     }
 
-    // Bloque l'application en plein écran si la version locale est inférieure au minimum requis sur Supabase
-    val blockedUpdate = appUpdateStatus as? AppUpdateStatus.RequiredBlocked
-    if (blockedUpdate != null) {
-        MandatoryUpdateFullScreen(
-            info = blockedUpdate.info,
-            currentVersionName = BuildConfig.VERSION_NAME,
-            currentVersionCode = BuildConfig.APP_VERSION_CODE,
-            isChecking = isCheckingUpdate,
-            onDownloadClick = openDownloadUrl,
-            onRecheckClick = viewModel::checkForAppUpdate
-        )
-        return
-    }
-
     val activeMatch = liveMatch
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -310,7 +372,9 @@ fun ManhuntApp(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(ObsidianBg)) {
         val useRail = maxWidth >= 600.dp
-        val showNavChrome = currentRoute != ROUTE_SALON && currentRoute != ROUTE_JOIN
+        val showNavChrome = currentRoute != ROUTE_SALON &&
+            currentRoute != ROUTE_JOIN &&
+            currentRoute != ROUTE_ACCOUNT_MANAGER
 
         Scaffold(
             containerColor = ObsidianBg,
@@ -480,7 +544,33 @@ fun ManhuntApp(
                                 appUpdateStatus = appUpdateStatus,
                                 isCheckingUpdate = isCheckingUpdate,
                                 onCheckForUpdate = viewModel::checkForAppUpdate,
-                                onDownloadUpdate = openDownloadUrl
+                                onDownloadUpdate = openDownloadUrl,
+                                authSession = authenticatedSession,
+                                onOpenAccountManager = {
+                                    viewModel.clearAuthFeedback()
+                                    navController.navigate(ROUTE_ACCOUNT_MANAGER)
+                                },
+                                onSignOut = viewModel::signOut
+                            )
+                        }
+                        composable(ROUTE_ACCOUNT_MANAGER) {
+                            AccountManagerScreen(
+                                session = authenticatedSession,
+                                isBusy = authBusy,
+                                errorMessage = authError,
+                                infoMessage = authInfoMessage,
+                                onBack = {
+                                    viewModel.clearAuthFeedback()
+                                    navController.popBackStack()
+                                },
+                                onLinkEmailAndPassword = viewModel::linkEmailAndPassword,
+                                onRefreshAccountStatus = viewModel::refreshAuthAccountStatus,
+                                onChangePassword = viewModel::changePassword,
+                                onSendRecoveryEmail = viewModel::sendPasswordRecoveryEmail,
+                                onChangeEmail = viewModel::changeAccountEmail,
+                                onSignOut = viewModel::signOut,
+                                onDeleteAccount = viewModel::deleteAccount,
+                                onClearMessages = viewModel::clearAuthFeedback
                             )
                         }
                         composable(ROUTE_RANKING) {

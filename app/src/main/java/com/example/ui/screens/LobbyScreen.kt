@@ -276,7 +276,7 @@ private fun HomeIdentityTopBar(
             hasLock -> "GPS ±${liveGps.accuracyMeters.roundToInt()}m"
             else -> stringResource(R.string.home_gps_searching)
         }
-        val pillShape = RoundedCornerShape(22.dp)
+        val pillShape = RoundedCornerShape(10.dp)
 
         Surface(
             color = RadarSlate,
@@ -319,13 +319,13 @@ private fun OfflineSyncNoticeBanner(
     serverSyncState: ServerSyncState,
     onRetry: () -> Unit
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(14.dp)
     Surface(
         color = TacticalAmberContainer.copy(alpha = 0.72f),
         shape = shape,
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, TacticalAmber.copy(alpha = 0.30f), shape)
+            .border(1.dp, TacticalAmber.copy(alpha = 0.35f), shape)
             .testTag("online_required_banner")
     ) {
         Row(
@@ -387,8 +387,8 @@ private fun HostMatchHeroCard(
 ) {
     val accent = if (enabled) RunnerEmerald else TextMuted
     val container = if (enabled) RunnerEmeraldContainer else RadarSlate
-    val borderColor = if (enabled) RunnerEmerald.copy(alpha = 0.42f) else SurfaceBorder
-    val shape = RoundedCornerShape(18.dp)
+    val borderColor = if (enabled) RunnerEmerald.copy(alpha = 0.55f) else SurfaceBorder
+    val shape = RoundedCornerShape(14.dp)
 
     Surface(
         color = container,
@@ -396,29 +396,29 @@ private fun HostMatchHeroCard(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 76.dp)
-            .border(1.2.dp, borderColor, shape)
+            .border(1.dp, borderColor, shape)
             .clip(shape)
             .clickable(enabled = enabled, onClick = onClick)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(50.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (enabled) RunnerEmerald.copy(alpha = 0.14f) else ElevatedSlate),
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (enabled) RunnerEmerald else ElevatedSlate),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.AddCircleOutline,
                     contentDescription = stringResource(R.string.home_host_title),
-                    tint = accent,
-                    modifier = Modifier.size(28.dp)
+                    tint = if (enabled) ObsidianBg else TextMuted,
+                    modifier = Modifier.size(24.dp)
                 )
             }
 
@@ -428,7 +428,7 @@ private fun HostMatchHeroCard(
             ) {
                 Text(
                     text = stringResource(R.string.home_host_title),
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = if (enabled) TextPrimary else TextSecondary,
                     maxLines = 1,
@@ -440,27 +440,19 @@ private fun HostMatchHeroCard(
                     } else {
                         stringResource(R.string.home_server_required)
                     },
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(if (enabled) RunnerEmerald.copy(alpha = 0.16f) else ElevatedSlate),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
@@ -471,8 +463,8 @@ private fun JoinMatchSecondaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = if (enabled) TacticalAmber else TextMuted
-    val shape = RoundedCornerShape(16.dp)
+    val accent = if (enabled) TextPrimary else TextMuted
+    val shape = RoundedCornerShape(14.dp)
 
     Surface(
         color = RadarSlate,
@@ -480,29 +472,30 @@ private fun JoinMatchSecondaryButton(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 64.dp)
-            .border(width = 1.2.dp, color = SurfaceBorder, shape = shape)
+            .border(width = 1.dp, color = SurfaceBorder, shape = shape)
             .clip(shape)
             .clickable(enabled = enabled, onClick = onClick)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 11.dp),
+                .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
                     .size(42.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (enabled) TacticalAmberContainer else ElevatedSlate),
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ElevatedSlate)
+                    .border(1.dp, SurfaceBorder, RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.QrCodeScanner,
                     contentDescription = stringResource(R.string.home_join_title),
                     tint = accent,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
 
@@ -524,7 +517,7 @@ private fun JoinMatchSecondaryButton(
                     } else {
                         stringResource(R.string.home_server_required)
                     },
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -535,7 +528,7 @@ private fun JoinMatchSecondaryButton(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
                 tint = TextSecondary,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(22.dp)
             )
         }
     }
@@ -557,14 +550,14 @@ private fun AgentProgressionCard(
         animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
         label = "xp_progress"
     )
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(14.dp)
 
     Surface(
         color = RadarSlate,
         shape = shape,
         modifier = modifier
             .fillMaxWidth()
-            .border(1.2.dp, SurfaceBorder, shape)
+            .border(1.dp, SurfaceBorder, shape)
             .clip(shape)
             .clickable(onClick = onClick)
     ) {

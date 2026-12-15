@@ -5,29 +5,29 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 
-// Standard Charcoal Dark Palette (LCD / Non-OLED displays)
-internal val StandardObsidianBg = Color(0xFF121314)
-internal val StandardRadarSlate = Color(0xFF1B1D1F)
-internal val StandardElevatedSlate = Color(0xFF24272A)
-internal val StandardSurfaceBorder = Color(0xFF2E3236)
+// Standard Charcoal Dark Palette (LCD / Non-OLED displays — matte graphite instrument surfaces)
+internal val StandardObsidianBg = Color(0xFF0E1012)
+internal val StandardRadarSlate = Color(0xFF16191D)
+internal val StandardElevatedSlate = Color(0xFF1F2329)
+internal val StandardSurfaceBorder = Color(0xFF2C323B)
 
-internal val StandardRunnerEmeraldContainer = Color(0xFF13281B)
-internal val StandardHunterCrimsonContainer = Color(0xFF331517)
-internal val StandardTacticalAmberContainer = Color(0xFF2C1D10)
-internal val StandardTelemetryCyanContainer = Color(0xFF102A38)
-internal val StandardStormVioletContainer = Color(0xFF28193B)
+internal val StandardRunnerEmeraldContainer = Color(0xFF10241A)
+internal val StandardHunterCrimsonContainer = Color(0xFF2E1316)
+internal val StandardTacticalAmberContainer = Color(0xFF291B0E)
+internal val StandardTelemetryCyanContainer = Color(0xFF0E2532)
+internal val StandardStormVioletContainer = Color(0xFF241636)
 
 // True-Black OLED Palette (calibrated with crisp elevated button surfaces & bright hairline borders)
 internal val OledObsidianBg = Color(0xFF000000)
-internal val OledRadarSlate = Color(0xFF0B0D10)
-internal val OledElevatedSlate = Color(0xFF1A1F25)
-internal val OledSurfaceBorder = Color(0xFF3A414A)
+internal val OledRadarSlate = Color(0xFF090B0E)
+internal val OledElevatedSlate = Color(0xFF171B21)
+internal val OledSurfaceBorder = Color(0xFF38404B)
 
-internal val OledRunnerEmeraldContainer = Color(0xFF0A2616)
-internal val OledHunterCrimsonContainer = Color(0xFF2E0D10)
-internal val OledTacticalAmberContainer = Color(0xFF2B1707)
-internal val OledTelemetryCyanContainer = Color(0xFF082231)
-internal val OledStormVioletContainer = Color(0xFF200E36)
+internal val OledRunnerEmeraldContainer = Color(0xFF092215)
+internal val OledHunterCrimsonContainer = Color(0xFF2B0C0F)
+internal val OledTacticalAmberContainer = Color(0xFF271507)
+internal val OledTelemetryCyanContainer = Color(0xFF071F2D)
+internal val OledStormVioletContainer = Color(0xFF1D0D32)
 
 /**
  * Snapshot-backed theme palette switch so all screens, overlays, and Canvas DrawScopes react
@@ -50,8 +50,8 @@ val ElevatedSlate: Color
 val SurfaceBorder: Color
     get() = if (ThemePaletteState.isOledActive) OledSurfaceBorder else StandardSurfaceBorder
 
-// Clean Accent Tokens
-val RunnerEmerald = Color(0xFF2ECC71)
+// Clean Precision Signal Tokens
+val RunnerEmerald = Color(0xFF22C96B)
 val RunnerEmeraldContainer: Color
     get() = if (ThemePaletteState.isOledActive) OledRunnerEmeraldContainer else StandardRunnerEmeraldContainer
 
@@ -59,7 +59,7 @@ val HunterCrimson = Color(0xFFEF4444)
 val HunterCrimsonContainer: Color
     get() = if (ThemePaletteState.isOledActive) OledHunterCrimsonContainer else StandardHunterCrimsonContainer
 
-val TacticalAmber = Color(0xFFF38B2A)
+val TacticalAmber = Color(0xFFF09436)
 val TacticalAmberContainer: Color
     get() = if (ThemePaletteState.isOledActive) OledTacticalAmberContainer else StandardTacticalAmberContainer
 

@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0E1012" />
+  <meta name="referrer" content="no-referrer" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none';" />
+  <title>GeoHunt — Vérification du compte</title>
+  <style>
+    :root {
+      --bg: #0E1012;
+      --surface: #16191D;
+      --surface-elevated: #1F2329;
+      --border: #2C323B;
+      --accent: #22C96B;
+      --accent-dark: #06150C;
+      --amber: #F5A623;
+      --crimson: #E5484D;
+      --text-primary: #F2F4F7;
+      --text-secondary: #9CA3AF;
+      --text-muted: #6B7280;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      height: 100%;
+      background-color: var(--bg);
+      color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      position: relative;
+      overflow-x: hidden;
+    }
+
+    .topo-bg {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      opacity: 0.16;
+      z-index: 0;
+    }
+
+    .shell {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      max-width: 440px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+      padding: 0 2px;
+    }
+
+    .brand-title {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--text-primary);
+    }
+
+    .brand-badge {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+      background: rgba(34, 201, 107, 0.1);
+      border: 1px solid rgba(34, 201, 107, 0.35);
+      border-radius: 6px;
+      padding: 3px 8px;
+    }
+
+    .brand-badge.error {
+      color: var(--crimson);
+      background: rgba(229, 72, 77, 0.12);
+      border-color: rgba(229, 72, 77, 0.38);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 28px 24px;
+      position: relative;
+    }
+
+    .card::before,
+    .card::after {
+      content: "";
+      position: absolute;
+      width: 10px;
+      height: 10px;
+      border-color: var(--accent);
+      border-style: solid;
+      opacity: 0.55;
+      pointer-events: none;
+    }
+
+    .card.error-state::before,
+    .card.error-state::after {
+      border-color: var(--crimson);
+    }
+
+    .card::before {
+      top: 10px;
+      left: 10px;
+      border-width: 1.5px 0 0 1.5px;
+    }
+
+    .card::after {
+      bottom: 10px;
+      right: 10px;
+      border-width: 0 1.5px 1.5px 0;
+    }
+
+    .icon-well {
+      width: 52px;
+      height: 52px;
+      border-radius: 12px;
+      background: rgba(34, 201, 107, 0.12);
+      border: 1px solid rgba(34, 201, 107, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 18px;
+    }
+
+    .icon-well.error {
+      background: rgba(229, 72, 77, 0.12);
+      border-color: rgba(229, 72, 77, 0.38);
+    }
+
+    .icon-well svg {
+      width: 26px;
+      height: 26px;
+      stroke: var(--accent);
+      fill: none;
+      stroke-width: 2.2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .icon-well.error svg {
+      stroke: var(--crimson);
+    }
+
+    .eyebrow {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    h1 {
+      font-size: 22px;
+      line-height: 1.25;
+      font-weight: 700;
+      color: var(--text-primary);
+      margin-bottom: 10px;
+    }
+
+    .desc {
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--text-secondary);
+      margin-bottom: 22px;
+    }
+
+    .cta {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      width: 100%;
+      min-height: 52px;
+      padding: 14px 18px;
+      border-radius: 12px;
+      background: var(--accent);
+      color: var(--accent-dark);
+      font-size: 15px;
+      font-weight: 700;
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+      transition: opacity 0.15s ease, transform 0.1s ease;
+    }
+
+    .cta:active {
+      transform: scale(0.985);
+      opacity: 0.92;
+    }
+
+    .cta.secondary {
+      background: var(--surface-elevated);
+      color: var(--text-primary);
+      border: 1px solid var(--border);
+    }
+
+    .steps {
+      margin-top: 18px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .step {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 13px;
+      line-height: 1.45;
+      color: var(--text-secondary);
+    }
+
+    .step-num {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent);
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      min-width: 22px;
+      height: 22px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-top: 1px;
+    }
+
+    .footer-note {
+      margin-top: 14px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+  </style>
+</head>
+<body>
+  <svg class="topo-bg" viewBox="0 0 800 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <g fill="none" stroke="#22C96B" stroke-width="1">
+      <circle cx="400" cy="400" r="110" />
+      <circle cx="400" cy="400" r="190" />
+      <circle cx="400" cy="400" r="280" />
+      <circle cx="400" cy="400" r="380" />
+      <path d="M0,180 Q220,120 420,210 T800,160" />
+      <path d="M0,620 Q240,560 440,660 T800,590" />
+    </g>
+  </svg>
+
+  <main class="shell">
+    <div class="brand">
+      <span class="brand-title">GeoHunt</span>
+      <span id="status-badge" class="brand-badge">VÉRIFIÉ</span>
+    </div>
+
+    <section id="card" class="card" role="status" aria-live="polite">
+      <div id="icon-well" class="icon-well" aria-hidden="true">
+        <svg id="icon-ok" viewBox="0 0 24 24">
+          <polyline points="20 6 9 17 4 12" />
+        </svg>
+        <svg id="icon-err" viewBox="0 0 24 24" style="display:none;">
+          <circle cx="12" cy="12" r="9" />
+          <line x1="12" y1="8" x2="12" y2="12" />
+          <line x1="12" y1="16" x2="12.01" y2="16" />
+        </svg>
+      </div>
+
+      <p id="eyebrow" class="eyebrow">CONFIRMATION EMAIL</p>
+      <h1 id="headline">Adresse email confirmée !</h1>
+      <p id="description" class="desc">
+        Votre compte GeoHunt est maintenant activé. Revenez dans l'application pour vous connecter et lancer une partie.
+      </p>
+
+      <a id="open-app-btn" class="cta" href="manhuntgps://auth-callback">
+        Revenir dans GeoHunt
+      </a>
+
+      <div class="steps">
+        <div class="step">
+          <span class="step-num">1</span>
+          <span id="step-1">Appuyez sur le bouton ci-dessus pour rouvrir directement GeoHunt.</span>
+        </div>
+        <div class="step">
+          <span class="step-num">2</span>
+          <span id="step-2">Si vous avez ouvert ce lien depuis un autre appareil, fermez simplement cet onglet et retournez sur l'application GeoHunt sur votre téléphone.</span>
+        </div>
+      </div>
+    </section>
+
+    <p class="footer-note">
+      Vous pouvez fermer cette page en toute sécurité une fois de retour dans GeoHunt.
+    </p>
+  </main>
+
+  <script>
+    (function () {
+      var ALLOWED_KEYS = [
+        "access_token",
+        "refresh_token",
+        "expires_in",
+        "token_type",
+        "type",
+        "token_hash"
+      ];
+
+      function parseParams(raw) {
+        var map = {};
+        if (!raw) return map;
+        var clean = raw.charAt(0) === "#" || raw.charAt(0) === "?" ? raw.slice(1) : raw;
+        if (!clean) return map;
+        var params = new URLSearchParams(clean);
+        params.forEach(function (value, key) {
+          map[key] = value;
+        });
+        return map;
+      }
+
+      var queryParams = parseParams(window.location.search);
+      var hashParams = parseParams(window.location.hash);
+      var merged = {};
+      Object.keys(queryParams).forEach(function (k) { merged[k] = queryParams[k]; });
+      Object.keys(hashParams).forEach(function (k) { merged[k] = hashParams[k]; });
+
+      // Nettoie immédiatement les jetons de la barre d'adresse / historique navigateur
+      try {
+        if (window.history && typeof window.history.replaceState === "function") {
+          window.history.replaceState(null, document.title, window.location.pathname);
+        }
+      } catch (_) {}
+
+      var badge = document.getElementById("status-badge");
+      var card = document.getElementById("card");
+      var iconWell = document.getElementById("icon-well");
+      var iconOk = document.getElementById("icon-ok");
+      var iconErr = document.getElementById("icon-err");
+      var eyebrow = document.getElementById("eyebrow");
+      var headline = document.getElementById("headline");
+      var description = document.getElementById("description");
+      var openBtn = document.getElementById("open-app-btn");
+      var step1 = document.getElementById("step-1");
+      var step2 = document.getElementById("step-2");
+
+      var errRaw = (merged.error_description || merged.error || "").toLowerCase();
+      var type = (merged.type || "").toLowerCase();
+
+      // Reconstruit uniquement un lien profond validé vers GeoHunt (liste blanche stricte)
+      var forwardHash = new URLSearchParams();
+      var hasTokens = false;
+      ALLOWED_KEYS.forEach(function (key) {
+        if (typeof merged[key] === "string" && merged[key].length > 0 && merged[key].length < 4096) {
+          forwardHash.set(key, merged[key]);
+          if (key === "access_token" || key === "token_hash") {
+            hasTokens = true;
+          }
+        }
+      });
+
+      var deepLink = "manhuntgps://auth-callback";
+      var serialized = forwardHash.toString();
+      if (serialized.length > 0) {
+        deepLink += "#" + serialized;
+      }
+      openBtn.setAttribute("href", deepLink);
+
+      if (errRaw) {
+        badge.textContent = "LIEN EXPIRÉ";
+        badge.classList.add("error");
+        card.classList.add("error-state");
+        iconWell.classList.add("error");
+        iconOk.style.display = "none";
+        iconErr.style.display = "block";
+        eyebrow.textContent = "VÉRIFICATION IMPOSSIBLE";
+        headline.textContent = "Ce lien n'est plus valide";
+        description.textContent =
+          "Le lien de confirmation a expiré ou a déjà été utilisé. Revenez dans l'application GeoHunt pour demander un nouvel email ou vous connecter.";
+        openBtn.classList.add("secondary");
+        openBtn.setAttribute("href", "manhuntgps://auth-callback");
+        step1.textContent = "Retournez sur GeoHunt et essayez de vous connecter si votre compte était déjà confirmé.";
+        step2.textContent = "Sinon, demandez l'envoi d'un nouveau mail depuis l'écran de connexion.";
+        return;
+      }
+
+      if (type === "recovery") {
+        badge.textContent = "RÉCUPÉRATION";
+        eyebrow.textContent = "MOT DE PASSE OUBLIÉ";
+        headline.textContent = "Lien de récupération validé";
+        description.textContent =
+          "Revenez dans l'application GeoHunt pour définir votre nouveau mot de passe en toute sécurité.";
+        openBtn.textContent = "Définir mon nouveau mot de passe";
+        step1.textContent = "Appuyez sur le bouton ci-dessus pour ouvrir directement l'écran de réinitialisation dans GeoHunt.";
+        step2.textContent = "Vous pouvez aussi saisir le code à 6 chiffres reçu dans l'email directement depuis l'application.";
+      } else if (type === "email_change") {
+        badge.textContent = "EMAIL MIS À JOUR";
+        eyebrow.textContent = "GESTION DU COMPTE";
+        headline.textContent = "Nouvelle adresse email confirmée !";
+        description.textContent =
+          "Votre changement d'adresse email est validé. Vous pouvez revenir dans l'application GeoHunt.";
+        openBtn.textContent = "Revenir dans GeoHunt";
+      } else {
+        badge.textContent = "COMPTE ACTIVÉ";
+        eyebrow.textContent = "CONFIRMATION EMAIL";
+        headline.textContent = "Adresse email confirmée !";
+        description.textContent =
+          "Votre compte GeoHunt est maintenant activé. Revenez dans l'application pour vous connecter et rejoindre la traque.";
+        openBtn.textContent = "Revenir dans GeoHunt";
+      }
+
+      // Sur mobile Android uniquement, tente un retour fluide vers l'app tout en gardant cette page affichée
+      var isAndroid = /Android/i.test(navigator.userAgent || "");
+      if (isAndroid && hasTokens) {
+        setTimeout(function () {
+          window.location.href = deepLink;
+        }, 650);
+      }
+    })();
+  </script>
+</body>
+</html>

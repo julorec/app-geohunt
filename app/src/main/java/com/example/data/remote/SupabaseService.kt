@@ -32,7 +32,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class SupabaseService(
-    private val credentials: SupabaseCredentials = SupabaseCredentials.fromBuildConfig()
+    private val credentials: SupabaseCredentials = SupabaseCredentials.fromBuildConfig(),
+    private val accessTokenProvider: () -> String? = { null },
+    private val refreshAccessToken: (suspend () -> String?)? = null
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
@@ -51,19 +53,31 @@ class SupabaseService(
             .url(url)
             .header("apikey", credentials.anonKey)
             .header("Content-Type", "application/json")
-        if (credentials.anonKey.count { it == '.' } == 2) {
+        val userToken = accessTokenProvider()?.trim().orEmpty()
+        if (userToken.isNotBlank()) {
+            builder.header("Authorization", "Bearer $userToken")
+        } else if (credentials.anonKey.count { it == '.' } == 2) {
             builder.header("Authorization", "Bearer ${credentials.anonKey}")
         }
         return builder
     }
 
-    private suspend fun execute(request: Request): Result<String> = withContext(Dispatchers.IO) {
+    private suspend fun execute(request: Request, allowAuthRetry: Boolean = true): Result<String> = withContext(Dispatchers.IO) {
         if (!isConfigured) {
             return@withContext Result.failure(IllegalStateException("Supabase non configuré"))
         }
         runCatching {
             client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
+                if (response.code == 401 && allowAuthRetry && refreshAccessToken != null) {
+                    val freshToken = runCatching { refreshAccessToken.invoke() }.getOrNull()?.trim().orEmpty()
+                    if (freshToken.isNotBlank()) {
+                        val retried = request.newBuilder()
+                            .header("Authorization", "Bearer $freshToken")
+                            .build()
+                        return@withContext execute(retried, allowAuthRetry = false)
+                    }
+                }
                 if (!response.isSuccessful) {
                     throw IllegalStateException("HTTP ${response.code}: $body")
                 }
@@ -878,6 +892,13 @@ class SupabaseService(
         return execute(req).map { }
     }
 
+    suspend fun deleteMyAccount(): Result<Unit> {
+        val req = baseRequestBuilder("${credentials.restBaseUrl}/rpc/delete_my_account")
+            .post("{}".toRequestBody(jsonMediaType))
+            .build()
+        return execute(req).map { }
+    }
+
     fun openRealtimeSession(
         scope: CoroutineScope,
         sessionCode: String,
@@ -888,7 +909,8 @@ class SupabaseService(
             credentials = credentials,
             scope = scope,
             sessionCode = sessionCode,
-            matchId = matchId
+            matchId = matchId,
+            accessTokenProvider = accessTokenProvider
         ).also { it.connect() }
     }
 }
@@ -898,7 +920,8 @@ class SupabaseRealtimeSocket(
     private val credentials: SupabaseCredentials,
     private val scope: CoroutineScope,
     private val sessionCode: String,
-    private val matchId: String?
+    private val matchId: String?,
+    private val accessTokenProvider: () -> String? = { null }
 ) {
     private val topic = "realtime:manhunt:$sessionCode"
     private val refCounter = AtomicInteger(1)
@@ -985,11 +1008,15 @@ class SupabaseRealtimeSocket(
                 put("filter", "id=eq.$matchId")
             })
         }
+        val userToken = accessTokenProvider()?.trim().orEmpty()
         val joinMsg = JSONObject().apply {
             put("topic", topic)
             put("event", "phx_join")
             put("ref", refCounter.getAndIncrement().toString())
             put("payload", JSONObject().apply {
+                if (userToken.isNotBlank()) {
+                    put("access_token", userToken)
+                }
                 put("config", JSONObject().apply {
                     put("broadcast", JSONObject().apply { put("self", false) })
                     if (pgChanges.length() > 0) {

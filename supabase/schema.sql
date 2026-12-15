@@ -146,6 +146,28 @@ END;
 $$;
 
 -- ============================================================================
+-- Utilitaire sécurité : Vérification stricte de l'identité JWT (auth.uid())
+-- Empêche toute usurpation de player_id côté client.
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.assert_actor_matches_auth(
+    p_actor_id TEXT
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_uid UUID := auth.uid();
+BEGIN
+    IF v_uid IS NULL OR TRIM(COALESCE(p_actor_id, '')) <> v_uid::text THEN
+        RAISE EXCEPTION 'Authentification requise ou identité non autorisée.'
+            USING ERRCODE = '42501';
+    END IF;
+END;
+$$;
+
+-- ============================================================================
 -- RPC Serveur 0 : Enregistrement / synchronisation unique par joueur
 -- ============================================================================
 CREATE OR REPLACE FUNCTION public.register_or_sync_player(
@@ -168,6 +190,8 @@ DECLARE
     END;
     v_row public.players%ROWTYPE;
 BEGIN
+    PERFORM public.assert_actor_matches_auth(p_player_id::text);
+
     IF char_length(v_clean_callsign) = 0 THEN
         v_clean_callsign := 'Agent-' || LPAD(((FLOOR(RANDOM() * 900) + 100)::INTEGER)::TEXT, 3, '0');
     END IF;
@@ -223,6 +247,8 @@ DECLARE
     v_safe_captures INTEGER := LEAST(GREATEST(0, COALESCE(p_captures_count, 0)), 50);
     v_safe_evasions INTEGER := LEAST(GREATEST(0, COALESCE(p_evasions_count, 0)), 100);
 BEGIN
+    PERFORM public.assert_actor_matches_auth(p_player_id::text);
+
     INSERT INTO public.players (id, callsign, total_points, wins, matches_played, captures, evasions, updated_at)
     VALUES (
         p_player_id,
@@ -354,6 +380,8 @@ DECLARE
     v_existing public.matches%ROWTYPE;
     v_match_id UUID;
 BEGIN
+    PERFORM public.assert_actor_matches_auth(p_host_player_id::text);
+
     IF v_code !~ '^[A-Z0-9-]{4,12}$' THEN
         RAISE EXCEPTION 'Code de salon invalide.';
     END IF;
@@ -377,16 +405,16 @@ BEGIN
             center_lat = p_center_lat,
             center_lon = p_center_lon,
             boundary_mode = v_mode,
-            initial_radius_meters = LEAST(GREATEST(50.0, COALESCE(p_initial_radius_meters, 500.0)), 10000.0),
+            initial_radius_meters = LEAST(GREATEST(50.0, COALESCE(p_initial_radius_meters, 500.0)), 20000.0),
             boundary_polygon = COALESCE(p_boundary_polygon, '[]'::jsonb),
             duration_seconds = LEAST(GREATEST(60, COALESCE(p_duration_seconds, 600)), 7200),
-            head_start_seconds = LEAST(GREATEST(0, COALESCE(p_head_start_seconds, 20)), 300),
-            ping_interval_seconds = LEAST(GREATEST(10, COALESCE(p_ping_interval_seconds, 30)), 300),
+            head_start_seconds = LEAST(GREATEST(0, COALESCE(p_head_start_seconds, 20)), 900),
+            ping_interval_seconds = LEAST(GREATEST(10, COALESCE(p_ping_interval_seconds, 30)), 900),
             shrinking_zone_enabled = COALESCE(p_shrinking_zone_enabled, FALSE),
             storm_shrink_mode = v_storm_mode,
-            storm_wave_interval_seconds = LEAST(GREATEST(30, COALESCE(p_storm_wave_interval_seconds, 120)), 300),
+            storm_wave_interval_seconds = LEAST(GREATEST(30, COALESCE(p_storm_wave_interval_seconds, 120)), 900),
             storm_shrink_percent = LEAST(GREATEST(5, COALESCE(p_storm_shrink_percent, 15)), 30),
-            storm_min_radius_meters = LEAST(GREATEST(30.0, COALESCE(p_storm_min_radius_meters, 100.0)), 5000.0),
+            storm_min_radius_meters = LEAST(GREATEST(30.0, COALESCE(p_storm_min_radius_meters, 100.0)), 10000.0),
             captured_becomes_hunter = COALESCE(p_captured_becomes_hunter, FALSE),
             updated_at = NOW()
         WHERE id = v_existing.id
@@ -402,16 +430,16 @@ BEGIN
             v_code, p_host_player_id, v_callsign,
             LEFT(COALESCE(NULLIF(TRIM(p_arena_name), ''), 'Secteur libre'), 60),
             'LOBBY', p_center_lat, p_center_lon, v_mode,
-            LEAST(GREATEST(50.0, COALESCE(p_initial_radius_meters, 500.0)), 10000.0),
+            LEAST(GREATEST(50.0, COALESCE(p_initial_radius_meters, 500.0)), 20000.0),
             COALESCE(p_boundary_polygon, '[]'::jsonb),
             LEAST(GREATEST(60, COALESCE(p_duration_seconds, 600)), 7200),
-            LEAST(GREATEST(0, COALESCE(p_head_start_seconds, 20)), 300),
-            LEAST(GREATEST(10, COALESCE(p_ping_interval_seconds, 30)), 300),
+            LEAST(GREATEST(0, COALESCE(p_head_start_seconds, 20)), 900),
+            LEAST(GREATEST(10, COALESCE(p_ping_interval_seconds, 30)), 900),
             COALESCE(p_shrinking_zone_enabled, FALSE),
             v_storm_mode,
-            LEAST(GREATEST(30, COALESCE(p_storm_wave_interval_seconds, 120)), 300),
+            LEAST(GREATEST(30, COALESCE(p_storm_wave_interval_seconds, 120)), 900),
             LEAST(GREATEST(5, COALESCE(p_storm_shrink_percent, 15)), 30),
-            LEAST(GREATEST(30.0, COALESCE(p_storm_min_radius_meters, 100.0)), 5000.0),
+            LEAST(GREATEST(30.0, COALESCE(p_storm_min_radius_meters, 100.0)), 10000.0),
             COALESCE(p_captured_becomes_hunter, FALSE),
             NOW()
         )
@@ -457,6 +485,7 @@ DECLARE
     v_existing public.match_players%ROWTYPE;
     v_is_host BOOLEAN;
 BEGIN
+    PERFORM public.assert_actor_matches_auth(p_player_id::text);
     PERFORM public.register_or_sync_player(p_player_id, v_callsign, p_avatar_data, FALSE);
 
     SELECT * INTO v_match FROM public.matches WHERE session_code = v_code FOR UPDATE;
@@ -520,6 +549,8 @@ AS $$
 DECLARE
     v_match public.matches%ROWTYPE;
 BEGIN
+    PERFORM public.assert_actor_matches_auth(p_actor_player_id);
+
     IF p_role NOT IN ('HUNTER', 'RUNNER') THEN
         RAISE EXCEPTION 'Rôle invalide.';
     END IF;
@@ -550,6 +581,8 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN
+    PERFORM public.assert_actor_matches_auth(p_player_id);
+
     UPDATE public.match_players mp
     SET is_ready = CASE WHEN mp.is_host THEN TRUE ELSE COALESCE(p_is_ready, FALSE) END,
         updated_at = NOW()
@@ -574,6 +607,8 @@ AS $$
 DECLARE
     v_match public.matches%ROWTYPE;
 BEGIN
+    PERFORM public.assert_actor_matches_auth(p_actor_player_id);
+
     SELECT * INTO v_match FROM public.matches WHERE id = p_match_id;
     IF NOT FOUND THEN
         RETURN;
@@ -613,6 +648,8 @@ DECLARE
     v_effective_ooz BOOLEAN := FALSE;
     v_dist DOUBLE PRECISION;
 BEGIN
+    PERFORM public.assert_actor_matches_auth(p_player_id);
+
     IF p_lat IS NULL OR p_lon IS NULL
        OR p_lat < -90 OR p_lat > 90
        OR p_lon < -180 OR p_lon > 180 THEN
@@ -664,6 +701,8 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN
+    PERFORM public.assert_actor_matches_auth(p_actor_player_id);
+
     IF p_status NOT IN ('PREPARATION', 'HUNTING') THEN
         RETURN;
     END IF;
@@ -688,6 +727,8 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN
+    PERFORM public.assert_actor_matches_auth(p_actor_player_id);
+
     IF p_outcome NOT IN ('HUNTERS_WIN', 'RUNNERS_WIN', 'ABORTED') THEN
         RAISE EXCEPTION 'Issue de partie invalide.';
     END IF;
@@ -728,6 +769,8 @@ DECLARE
     v_remaining_runners INTEGER;
     v_clean_code TEXT := TRIM(COALESCE(p_secret_code, ''));
 BEGIN
+    PERFORM public.assert_actor_matches_auth(p_hunter_player_id);
+
     IF v_clean_code !~ '^[0-9]{4}$' THEN
         RETURN jsonb_build_object('ok', false, 'error', 'Le code secret doit contenir exactement 4 chiffres.');
     END IF;
@@ -833,6 +876,13 @@ AS $$
 DECLARE
     v_updated INTEGER;
 BEGIN
+    IF auth.uid() IS NULL OR NOT EXISTS (
+        SELECT 1 FROM public.match_players
+        WHERE match_id = p_match_id AND player_id = auth.uid()::text
+    ) THEN
+        RAISE EXCEPTION 'Accès refusé.' USING ERRCODE = '42501';
+    END IF;
+
     UPDATE public.match_players
     SET last_ping_lat = lat,
         last_ping_lon = lon,
@@ -888,6 +938,8 @@ DECLARE
     v_viewer_role TEXT;
     v_match_status TEXT;
 BEGIN
+    PERFORM public.assert_actor_matches_auth(p_viewer_player_id);
+
     SELECT m.status INTO v_match_status
     FROM public.matches m
     WHERE m.id = p_match_id;
@@ -996,6 +1048,8 @@ DECLARE
     v_next public.match_players%ROWTYPE;
     v_remaining INTEGER;
 BEGIN
+    PERFORM public.assert_actor_matches_auth(p_player_id);
+
     SELECT * INTO v_match FROM public.matches WHERE id = p_match_id FOR UPDATE;
     IF NOT FOUND THEN
         RETURN jsonb_build_object(
@@ -1093,6 +1147,14 @@ DECLARE
     v_agent JSONB;
     v_role TEXT;
 BEGIN
+    IF p_host_player_id IS NOT NULL THEN
+        PERFORM public.assert_actor_matches_auth(p_host_player_id::text);
+    ELSE
+        IF auth.uid() IS NULL THEN
+            RAISE EXCEPTION 'Authentification requise.' USING ERRCODE = '42501';
+        END IF;
+    END IF;
+
     IF p_status NOT IN ('PREPARATION', 'HUNTING') THEN
         RAISE EXCEPTION 'Statut de démarrage invalide.';
     END IF;
@@ -1102,7 +1164,7 @@ BEGIN
         RAISE EXCEPTION 'Salon introuvable.';
     END IF;
 
-    IF p_host_player_id IS NOT NULL AND v_match.host_player_id <> p_host_player_id THEN
+    IF v_match.host_player_id <> COALESCE(p_host_player_id, auth.uid()) THEN
         RAISE EXCEPTION 'Seul l''hôte peut lancer la partie.';
     END IF;
 
@@ -1173,16 +1235,16 @@ BEGIN
             WHEN (p_match_config->>'boundary_mode') IN ('NONE', 'CIRCLE', 'POLYGON') THEN p_match_config->>'boundary_mode'
             ELSE boundary_mode
         END,
-        initial_radius_meters = COALESCE((p_match_config->>'initial_radius_meters')::DOUBLE PRECISION, initial_radius_meters),
+        initial_radius_meters = LEAST(GREATEST(50.0, COALESCE((p_match_config->>'initial_radius_meters')::DOUBLE PRECISION, initial_radius_meters)), 20000.0),
         boundary_polygon = COALESCE(p_match_config->'boundary_polygon', boundary_polygon),
-        duration_seconds = COALESCE((p_match_config->>'duration_seconds')::INTEGER, duration_seconds),
-        head_start_seconds = COALESCE((p_match_config->>'head_start_seconds')::INTEGER, head_start_seconds),
-        ping_interval_seconds = COALESCE((p_match_config->>'ping_interval_seconds')::INTEGER, ping_interval_seconds),
+        duration_seconds = LEAST(GREATEST(60, COALESCE((p_match_config->>'duration_seconds')::INTEGER, duration_seconds)), 7200),
+        head_start_seconds = LEAST(GREATEST(0, COALESCE((p_match_config->>'head_start_seconds')::INTEGER, head_start_seconds)), 900),
+        ping_interval_seconds = LEAST(GREATEST(10, COALESCE((p_match_config->>'ping_interval_seconds')::INTEGER, ping_interval_seconds)), 900),
         shrinking_zone_enabled = COALESCE((p_match_config->>'shrinking_zone_enabled')::BOOLEAN, shrinking_zone_enabled),
         storm_shrink_mode = COALESCE(NULLIF(p_match_config->>'storm_shrink_mode', ''), storm_shrink_mode),
-        storm_wave_interval_seconds = COALESCE((p_match_config->>'storm_wave_interval_seconds')::INTEGER, storm_wave_interval_seconds),
-        storm_shrink_percent = COALESCE((p_match_config->>'storm_shrink_percent')::INTEGER, storm_shrink_percent),
-        storm_min_radius_meters = COALESCE((p_match_config->>'storm_min_radius_meters')::DOUBLE PRECISION, storm_min_radius_meters),
+        storm_wave_interval_seconds = LEAST(GREATEST(30, COALESCE((p_match_config->>'storm_wave_interval_seconds')::INTEGER, storm_wave_interval_seconds)), 900),
+        storm_shrink_percent = LEAST(GREATEST(5, COALESCE((p_match_config->>'storm_shrink_percent')::INTEGER, storm_shrink_percent)), 30),
+        storm_min_radius_meters = LEAST(GREATEST(30.0, COALESCE((p_match_config->>'storm_min_radius_meters')::DOUBLE PRECISION, storm_min_radius_meters)), 10000.0),
         captured_becomes_hunter = COALESCE((p_match_config->>'captured_becomes_hunter')::BOOLEAN, captured_becomes_hunter),
         updated_at = v_now
     WHERE id = p_match_id;
@@ -1209,12 +1271,18 @@ AS $$
 DECLARE
     v_match public.matches%ROWTYPE;
 BEGIN
+    IF p_actor_player_id IS NOT NULL THEN
+        PERFORM public.assert_actor_matches_auth(p_actor_player_id);
+    ELSIF auth.uid() IS NULL THEN
+        RAISE EXCEPTION 'Authentification requise.' USING ERRCODE = '42501';
+    END IF;
+
     SELECT * INTO v_match FROM public.matches WHERE id = p_match_id FOR UPDATE;
     IF NOT FOUND THEN
         RETURN;
     END IF;
 
-    IF p_actor_player_id IS NOT NULL AND v_match.host_player_id::text <> p_actor_player_id THEN
+    IF v_match.host_player_id <> COALESCE(NULLIF(p_actor_player_id, '')::uuid, auth.uid()) THEN
         RAISE EXCEPTION 'Seul l''hôte peut rouvrir le salon.';
     END IF;
 
@@ -1258,6 +1326,8 @@ DECLARE
     v_runners INTEGER;
     v_hunters INTEGER;
 BEGIN
+    PERFORM public.assert_actor_matches_auth(p_player_id);
+
     SELECT * INTO v_match FROM public.matches WHERE id = p_match_id FOR UPDATE;
     IF NOT FOUND THEN
         RETURN jsonb_build_object('ok', true, 'finished', true, 'closed', true, 'outcome', NULL);
@@ -1327,6 +1397,8 @@ DECLARE
     v_players JSONB;
     v_total_players INTEGER := 0;
 BEGIN
+    PERFORM public.assert_actor_matches_auth(p_viewer_player_id);
+
     SELECT * INTO v_match FROM public.matches WHERE id = p_match_id;
     IF NOT FOUND THEN
         RETURN jsonb_build_object('found', false, 'closed', true);
@@ -1363,7 +1435,43 @@ END;
 $$;
 
 -- ============================================================================
--- Row Level Security (RLS) durci — Zéro accès direct à match_players ni écriture ouverte
+-- RPC Serveur 10 : Suppression complète du compte utilisateur authentifié
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.delete_my_account()
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+DECLARE
+    v_uid UUID := auth.uid();
+    v_match_id UUID;
+BEGIN
+    IF v_uid IS NULL THEN
+        RAISE EXCEPTION 'Authentification requise pour supprimer ce compte.'
+            USING ERRCODE = '42501';
+    END IF;
+
+    FOR v_match_id IN
+        SELECT match_id FROM public.match_players WHERE player_id = v_uid::text
+    LOOP
+        PERFORM public.leave_active_match(v_match_id, v_uid::text);
+    END LOOP;
+
+    DELETE FROM public.matches WHERE host_player_id = v_uid;
+    DELETE FROM public.players WHERE id = v_uid;
+
+    BEGIN
+        DELETE FROM auth.users WHERE id = v_uid;
+    EXCEPTION
+        WHEN insufficient_privilege THEN
+            RAISE NOTICE 'Données joueur supprimées. Activez la suppression auth.users côté Supabase si besoin.';
+    END;
+END;
+$$;
+
+-- ============================================================================
+-- Row Level Security (RLS) durci — Authentification obligatoire pour le jeu
 -- ============================================================================
 ALTER TABLE public.players ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.matches ENABLE ROW LEVEL SECURITY;
@@ -1379,42 +1487,66 @@ DROP POLICY IF EXISTS "matches_public_read" ON public.matches;
 DROP POLICY IF EXISTS "match_players_public_all" ON public.match_players;
 DROP POLICY IF EXISTS "app_releases_public_read" ON public.app_releases;
 
--- Lecture seule sur players (classement), matches (statut/Realtime) et app_releases (MAJ)
-CREATE POLICY "players_public_read" ON public.players FOR SELECT TO anon, authenticated USING (true);
-CREATE POLICY "matches_public_read" ON public.matches FOR SELECT TO anon, authenticated USING (true);
+-- Lecture contrôlée : app_releases public (MAJ avant connexion), jeu réservé aux comptes authentifiés
+CREATE POLICY "players_public_read" ON public.players FOR SELECT TO authenticated USING (true);
+CREATE POLICY "matches_public_read" ON public.matches FOR SELECT TO authenticated USING (true);
 CREATE POLICY "app_releases_public_read" ON public.app_releases FOR SELECT TO anon, authenticated USING (true);
 -- Aucune politique ouverte sur public.match_players : accès exclusif via RPC SECURITY DEFINER !
 
-REVOKE ALL ON TABLE public.players FROM anon, authenticated;
-REVOKE ALL ON TABLE public.matches FROM anon, authenticated;
-REVOKE ALL ON TABLE public.match_players FROM anon, authenticated;
-REVOKE ALL ON TABLE public.app_releases FROM anon, authenticated;
+REVOKE ALL ON TABLE public.players FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.matches FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.match_players FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.app_releases FROM PUBLIC, anon, authenticated;
 
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
-GRANT SELECT ON TABLE public.players TO anon, authenticated;
-GRANT SELECT ON TABLE public.matches TO anon, authenticated;
+GRANT SELECT ON TABLE public.players TO authenticated;
+GRANT SELECT ON TABLE public.matches TO authenticated;
 GRANT SELECT ON TABLE public.app_releases TO anon, authenticated;
 
-GRANT EXECUTE ON FUNCTION public.register_or_sync_player TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.record_match_result TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.close_match_if_empty TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.cleanup_stale_matches TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.upsert_host_match TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.join_match_by_code TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.update_lobby_player_role TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.update_player_ready TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.remove_lobby_player TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.push_player_position TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.update_match_phase TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.finish_match_on_server TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.submit_capture_by_code TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.refresh_runner_pings TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.get_visible_match_players TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.leave_lobby_and_transfer_host TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.start_match_on_server TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.reopen_match_lobby TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.leave_active_match TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.get_match_state TO anon, authenticated;
+REVOKE ALL ON FUNCTION public.assert_actor_matches_auth FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.register_or_sync_player FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.record_match_result FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.close_match_if_empty FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.cleanup_stale_matches FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.upsert_host_match FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.join_match_by_code FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.update_lobby_player_role FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.update_player_ready FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.remove_lobby_player FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.push_player_position FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.update_match_phase FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.finish_match_on_server FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.submit_capture_by_code FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.refresh_runner_pings FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.get_visible_match_players FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.leave_lobby_and_transfer_host FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.start_match_on_server FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.reopen_match_lobby FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.leave_active_match FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.get_match_state FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.delete_my_account FROM PUBLIC, anon;
+
+GRANT EXECUTE ON FUNCTION public.register_or_sync_player TO authenticated;
+GRANT EXECUTE ON FUNCTION public.record_match_result TO authenticated;
+GRANT EXECUTE ON FUNCTION public.close_match_if_empty TO authenticated;
+GRANT EXECUTE ON FUNCTION public.cleanup_stale_matches TO authenticated;
+GRANT EXECUTE ON FUNCTION public.upsert_host_match TO authenticated;
+GRANT EXECUTE ON FUNCTION public.join_match_by_code TO authenticated;
+GRANT EXECUTE ON FUNCTION public.update_lobby_player_role TO authenticated;
+GRANT EXECUTE ON FUNCTION public.update_player_ready TO authenticated;
+GRANT EXECUTE ON FUNCTION public.remove_lobby_player TO authenticated;
+GRANT EXECUTE ON FUNCTION public.push_player_position TO authenticated;
+GRANT EXECUTE ON FUNCTION public.update_match_phase TO authenticated;
+GRANT EXECUTE ON FUNCTION public.finish_match_on_server TO authenticated;
+GRANT EXECUTE ON FUNCTION public.submit_capture_by_code TO authenticated;
+GRANT EXECUTE ON FUNCTION public.refresh_runner_pings TO authenticated;
+GRANT EXECUTE ON FUNCTION public.get_visible_match_players TO authenticated;
+GRANT EXECUTE ON FUNCTION public.leave_lobby_and_transfer_host TO authenticated;
+GRANT EXECUTE ON FUNCTION public.start_match_on_server TO authenticated;
+GRANT EXECUTE ON FUNCTION public.reopen_match_lobby TO authenticated;
+GRANT EXECUTE ON FUNCTION public.leave_active_match TO authenticated;
+GRANT EXECUTE ON FUNCTION public.get_match_state TO authenticated;
+GRANT EXECUTE ON FUNCTION public.delete_my_account TO authenticated;
 
 -- Bucket public Supabase Storage pour héberger les fichiers APK
 DO $$

@@ -5,6 +5,13 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.data.auth.AuthCallbackResult
+import com.example.data.auth.AuthSession
+import com.example.data.auth.AuthSessionStore
+import com.example.data.auth.AuthSignUpOutcome
+import com.example.data.auth.AuthState
+import com.example.data.auth.AuthValidator
+import com.example.data.auth.SupabaseAuthService
 import com.example.data.local.ArenaEntity
 import com.example.data.local.LeaderboardEntryEntity
 import com.example.data.local.ManhuntDatabase
@@ -25,6 +32,7 @@ import com.example.domain.LiveMatchState
 import com.example.domain.LobbyPlayer
 import com.example.domain.ManhuntEngine
 import com.example.domain.MatchConfig
+import com.example.domain.MatchLimits
 import com.example.domain.MatchOutcome
 import com.example.domain.MatchPhase
 import com.example.domain.MatchQrCodec
@@ -42,6 +50,8 @@ import com.example.hardware.LocationTracker
 import com.example.hardware.MatchAlertNotifier
 import com.example.hardware.OsmTileManager
 import com.example.ui.components.AvatarCodec
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -67,7 +77,19 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     private val database = ManhuntDatabase.getInstance(application)
     private val prefsRepo = PreferencesRepository(application)
     private val repository = ManhuntRepository(database.manhuntDao(), prefsRepo)
-    private val supabaseService = SupabaseService()
+    private val authSessionStore = AuthSessionStore(application)
+    private val authService = SupabaseAuthService()
+    private val tokenRefreshMutex = Mutex()
+    @Volatile
+    private var currentAuthSession: AuthSession? = null
+
+    private val supabaseService = SupabaseService(
+        accessTokenProvider = { currentAuthSession?.accessToken },
+        refreshAccessToken = { refreshAccessTokenIfPossible() }
+    )
+
+    val isSupabaseConfigured: Boolean
+        get() = supabaseService.isConfigured
 
     private val locationTracker = LocationTracker(application)
     private val compassTracker = CompassTracker(application)
@@ -118,6 +140,21 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     val preferences: StateFlow<PlayerPreferences> = repository.playerPreferences
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), PlayerPreferences())
 
+    private val _authState = MutableStateFlow<AuthState>(AuthState.Loading)
+    val authState: StateFlow<AuthState> = _authState.asStateFlow()
+
+    private val _authBusy = MutableStateFlow(false)
+    val authBusy: StateFlow<Boolean> = _authBusy.asStateFlow()
+
+    private val _authError = MutableStateFlow<String?>(null)
+    val authError: StateFlow<String?> = _authError.asStateFlow()
+
+    private val _authInfoMessage = MutableStateFlow<String?>(null)
+    val authInfoMessage: StateFlow<String?> = _authInfoMessage.asStateFlow()
+
+    private val _pendingConfirmationEmail = MutableStateFlow<String?>(null)
+    val pendingConfirmationEmail: StateFlow<String?> = _pendingConfirmationEmail.asStateFlow()
+
     private val _serverSyncState = MutableStateFlow(
         if (supabaseService.isConfigured) ServerSyncState.CONNECTING else ServerSyncState.NOT_CONFIGURED
     )
@@ -155,29 +192,568 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
-            myPlayerId = repository.getOrCreatePlayerId()
-            val resolvedCallsign = repository.getOrCreateCallsign()
-            val isCustomized = repository.isCallsignCustomized()
-            val prefs = repository.playerPreferences.first()
-            repository.ensureDefaultsSeeded(myPlayerId, resolvedCallsign)
-            _lobbyConfig.update { current ->
-                current.copy(
-                    hostCallsign = resolvedCallsign,
-                    playerCallsign = resolvedCallsign,
-                    lobbyPlayers = current.lobbyPlayers.map { lp ->
-                        if (lp.isHuman) lp.copy(callsign = resolvedCallsign, avatarData = prefs.avatarData) else lp
-                    }
-                )
-            }
-            syncPlayerAndStatsWithServer(
-                callsign = resolvedCallsign,
-                avatarData = prefs.avatarData,
-                isDefaultCallsign = !isCustomized
-            )
             checkForAppUpdateInternal()
+            restoreSavedAuthSession()
         }
         if (_hasLocationPermission.value && _isSystemGpsEnabled.value) {
             startGpsUpdates()
+        }
+    }
+
+    private suspend fun restoreSavedAuthSession() {
+        val stored = authSessionStore.loadSession()
+        if (stored == null) {
+            currentAuthSession = null
+            _authState.value = AuthState.Unauthenticated
+            return
+        }
+        val activeSession = if (stored.isExpired()) {
+            authService.refreshSession(stored.refreshToken).getOrNull()
+        } else {
+            val verified = authService.fetchCurrentUser(stored.accessToken).getOrNull()
+            if (verified != null) {
+                stored.copy(
+                    email = verified.email.ifBlank { stored.email },
+                    emailConfirmed = verified.emailConfirmed,
+                    callsign = verified.callsign ?: stored.callsign
+                )
+            } else {
+                // Tentative de rafraîchissement si le jeton n'est plus accepté, sinon session locale si hors ligne
+                authService.refreshSession(stored.refreshToken).getOrNull()
+                    ?: if (!stored.isExpired(leewaySec = 0L)) stored else null
+            }
+        }
+        if (activeSession == null) {
+            authSessionStore.clearSession()
+            currentAuthSession = null
+            _authState.value = AuthState.Unauthenticated
+            return
+        }
+        onSessionEstablished(activeSession)
+    }
+
+    private suspend fun refreshAccessTokenIfPossible(): String? = tokenRefreshMutex.withLock {
+        val existing = currentAuthSession ?: authSessionStore.loadSession() ?: return null
+        if (!existing.isExpired(leewaySec = 30L)) {
+            return existing.accessToken
+        }
+        val refreshed = authService.refreshSession(existing.refreshToken).getOrNull()
+        if (refreshed != null) {
+            currentAuthSession = refreshed
+            authSessionStore.saveSession(refreshed)
+            if (_authState.value is AuthState.Authenticated) {
+                _authState.value = AuthState.Authenticated(refreshed)
+            }
+            return refreshed.accessToken
+        }
+        // Refresh token révoqué ou expiré : force une reconnexion propre
+        authSessionStore.clearSession()
+        currentAuthSession = null
+        _authState.value = AuthState.Unauthenticated
+        _authError.value = "Votre session a expiré. Veuillez vous reconnecter."
+        return null
+    }
+
+    private suspend fun onSessionEstablished(session: AuthSession, preferredCallsign: String? = null) {
+        currentAuthSession = session
+        authSessionStore.saveSession(session)
+        _authState.value = AuthState.Authenticated(session)
+        _pendingConfirmationEmail.value = null
+
+        myPlayerId = session.userId
+        repository.setAuthenticatedPlayerId(session.userId)
+
+        val metaCallsign = preferredCallsign?.trim()?.ifBlank { null }
+            ?: session.callsign?.trim()?.ifBlank { null }
+        val resolvedCallsign = if (metaCallsign != null) {
+            repository.updateCallsign(myPlayerId, metaCallsign, customized = true)
+            metaCallsign
+        } else {
+            repository.getOrCreateCallsign()
+        }
+        val isCustomized = metaCallsign != null || repository.isCallsignCustomized()
+        val prefs = repository.playerPreferences.first()
+        repository.ensureDefaultsSeeded(myPlayerId, resolvedCallsign)
+        _lobbyConfig.update { current ->
+            current.copy(
+                hostCallsign = resolvedCallsign,
+                playerCallsign = resolvedCallsign,
+                lobbyPlayers = current.lobbyPlayers.map { lp ->
+                    if (lp.isHuman) lp.copy(callsign = resolvedCallsign, avatarData = prefs.avatarData) else lp
+                }
+            )
+        }
+        syncPlayerAndStatsWithServer(
+            callsign = resolvedCallsign,
+            avatarData = prefs.avatarData,
+            isDefaultCallsign = !isCustomized
+        )
+    }
+
+    fun clearAuthFeedback() {
+        _authError.value = null
+        _authInfoMessage.value = null
+    }
+
+    fun startQuickAccount(callsign: String) {
+        if (_authBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _authBusy.value = true
+            _authError.value = null
+            _authInfoMessage.value = null
+            try {
+                val cleanCallsign = AuthValidator.sanitizeCallsign(callsign)
+                    .ifBlank { com.example.data.local.CallsignGenerator.generate() }
+                authService.signInAnonymously(cleanCallsign)
+                    .onSuccess { session ->
+                        onSessionEstablished(session, preferredCallsign = cleanCallsign)
+                    }
+                    .onFailure { err ->
+                        _authError.value = err.message ?: "Impossible de démarrer votre session."
+                    }
+            } finally {
+                _authBusy.value = false
+            }
+        }
+    }
+
+    fun signInWithEmail(email: String, password: String) {
+        if (_authBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _authBusy.value = true
+            _authError.value = null
+            _authInfoMessage.value = null
+            try {
+                val res = authService.signIn(email, password)
+                res.onSuccess { session ->
+                    onSessionEstablished(session)
+                }.onFailure { err ->
+                    _authError.value = err.message ?: "Connexion impossible."
+                }
+            } finally {
+                _authBusy.value = false
+            }
+        }
+    }
+
+    fun signUpWithEmail(email: String, password: String, callsign: String) {
+        if (_authBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _authBusy.value = true
+            _authError.value = null
+            _authInfoMessage.value = null
+            try {
+                val cleanCallsign = AuthValidator.sanitizeCallsign(callsign)
+                val res = authService.signUp(email, password, cleanCallsign)
+                res.onSuccess { outcome ->
+                    when (outcome) {
+                        is AuthSignUpOutcome.SignedIn -> {
+                            onSessionEstablished(outcome.session, preferredCallsign = cleanCallsign)
+                        }
+                        is AuthSignUpOutcome.ConfirmationRequired -> {
+                            _pendingConfirmationEmail.value = outcome.email
+                            _authInfoMessage.value = "Compte créé ! Vérifiez votre boîte mail pour l'activer."
+                        }
+                    }
+                }.onFailure { err ->
+                    _authError.value = err.message ?: "Création du compte impossible."
+                }
+            } finally {
+                _authBusy.value = false
+            }
+        }
+    }
+
+    fun sendPasswordRecoveryEmail(email: String) {
+        if (_authBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _authBusy.value = true
+            _authError.value = null
+            _authInfoMessage.value = null
+            try {
+                val res = authService.sendPasswordRecoveryEmail(email)
+                res.onSuccess {
+                    _authInfoMessage.value = "Si un compte correspond à cette adresse, un email de réinitialisation vient d'être envoyé."
+                }.onFailure { err ->
+                    _authError.value = err.message ?: "Impossible d'envoyer l'email de récupération."
+                }
+            } finally {
+                _authBusy.value = false
+            }
+        }
+    }
+
+    fun verifyRecoveryCode(email: String, code: String) {
+        if (_authBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _authBusy.value = true
+            _authError.value = null
+            _authInfoMessage.value = null
+            try {
+                val res = authService.verifyRecoveryOtp(email, code)
+                res.onSuccess { session ->
+                    _authState.value = AuthState.RecoveryPending(
+                        accessToken = session.accessToken,
+                        refreshToken = session.refreshToken,
+                        email = session.email
+                    )
+                    _authInfoMessage.value = "Code vérifié. Choisissez votre nouveau mot de passe."
+                }.onFailure { err ->
+                    _authError.value = err.message ?: "Code invalide ou expiré."
+                }
+            } finally {
+                _authBusy.value = false
+            }
+        }
+    }
+
+    fun completePasswordRecovery(newPassword: String) {
+        val pending = _authState.value as? AuthState.RecoveryPending ?: return
+        if (_authBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _authBusy.value = true
+            _authError.value = null
+            _authInfoMessage.value = null
+            try {
+                val updateRes = authService.updatePassword(pending.accessToken, newPassword)
+                updateRes.onSuccess { userInfo ->
+                    val refreshed = pending.refreshToken?.let { rt ->
+                        authService.refreshSession(rt).getOrNull()
+                    }
+                    if (refreshed != null) {
+                        onSessionEstablished(refreshed)
+                    } else if (!pending.refreshToken.isNullOrBlank()) {
+                        val session = AuthSession(
+                            accessToken = pending.accessToken,
+                            refreshToken = pending.refreshToken,
+                            expiresAtEpochSec = (System.currentTimeMillis() / 1000L) + 3600L,
+                            userId = userInfo.userId,
+                            email = userInfo.email.ifBlank { pending.email.orEmpty() },
+                            emailConfirmed = userInfo.emailConfirmed,
+                            callsign = userInfo.callsign
+                        )
+                        onSessionEstablished(session)
+                    } else {
+                        _authState.value = AuthState.Unauthenticated
+                        _authInfoMessage.value = "Mot de passe mis à jour. Connectez-vous avec votre nouveau mot de passe."
+                    }
+                }.onFailure { err ->
+                    _authError.value = err.message ?: "Impossible de modifier le mot de passe."
+                }
+            } finally {
+                _authBusy.value = false
+            }
+        }
+    }
+
+    fun cancelPasswordRecovery() {
+        _authError.value = null
+        _authInfoMessage.value = null
+        val saved = currentAuthSession
+        _authState.value = if (saved != null) AuthState.Authenticated(saved) else AuthState.Unauthenticated
+    }
+
+    fun resendSignupConfirmation(email: String) {
+        if (_authBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _authBusy.value = true
+            _authError.value = null
+            _authInfoMessage.value = null
+            try {
+                authService.resendSignupConfirmation(email).onSuccess {
+                    _authInfoMessage.value = "Email de confirmation renvoyé."
+                }.onFailure { err ->
+                    _authError.value = err.message ?: "Impossible de renvoyer l'email."
+                }
+            } finally {
+                _authBusy.value = false
+            }
+        }
+    }
+
+    fun handleAuthDeepLink(uri: Uri?) {
+        val parsed = AuthValidator.parseAuthCallbackUri(uri?.toString()) ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            _authBusy.value = true
+            _authError.value = null
+            _authInfoMessage.value = null
+            try {
+                when (parsed) {
+                    is AuthCallbackResult.Error -> {
+                        _authError.value = parsed.messageFr
+                    }
+                    is AuthCallbackResult.RecoverySession -> {
+                        val user = authService.fetchCurrentUser(parsed.accessToken).getOrNull()
+                        _authState.value = AuthState.RecoveryPending(
+                            accessToken = parsed.accessToken,
+                            refreshToken = parsed.refreshToken,
+                            email = user?.email
+                        )
+                        _authInfoMessage.value = "Lien vérifié. Définissez votre nouveau mot de passe."
+                    }
+                    is AuthCallbackResult.SignedInSession -> {
+                        val user = authService.fetchCurrentUser(parsed.accessToken).getOrNull()
+                        if (user != null) {
+                            val session = AuthSession(
+                                accessToken = parsed.accessToken,
+                                refreshToken = parsed.refreshToken,
+                                expiresAtEpochSec = (System.currentTimeMillis() / 1000L) + parsed.expiresInSec,
+                                userId = user.userId,
+                                email = user.email,
+                                emailConfirmed = user.emailConfirmed,
+                                callsign = user.callsign,
+                                isAnonymous = user.isAnonymous,
+                                pendingEmail = user.pendingEmail
+                            )
+                            onSessionEstablished(session)
+                        } else {
+                            _authError.value = "Lien expiré ou invalide. Reconnectez-vous."
+                        }
+                    }
+                    is AuthCallbackResult.TokenHashFlow -> {
+                        authService.verifyTokenHash(parsed.tokenHash, parsed.type)
+                            .onSuccess { session ->
+                                if (parsed.type == "recovery") {
+                                    _authState.value = AuthState.RecoveryPending(
+                                        accessToken = session.accessToken,
+                                        refreshToken = session.refreshToken,
+                                        email = session.email
+                                    )
+                                    _authInfoMessage.value = "Lien vérifié. Définissez votre nouveau mot de passe."
+                                } else {
+                                    onSessionEstablished(session)
+                                }
+                            }
+                            .onFailure { err ->
+                                _authError.value = err.message ?: "Lien de vérification invalide ou expiré."
+                            }
+                    }
+                }
+            } finally {
+                _authBusy.value = false
+            }
+        }
+    }
+
+    fun changePassword(currentPassword: String, newPassword: String) {
+        val activeSession = currentAuthSession ?: return
+        if (_authBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _authBusy.value = true
+            _authError.value = null
+            _authInfoMessage.value = null
+            try {
+                // Ré-authentification obligatoire avec le mot de passe actuel avant toute modification sensible
+                val verifyRes = authService.signIn(activeSession.email, currentPassword)
+                val verifiedSession = verifyRes.getOrElse {
+                    _authError.value = "Mot de passe actuel incorrect."
+                    return@launch
+                }
+                currentAuthSession = verifiedSession
+                authSessionStore.saveSession(verifiedSession)
+
+                authService.updatePassword(verifiedSession.accessToken, newPassword)
+                    .onSuccess {
+                        _authInfoMessage.value = "Mot de passe mis à jour avec succès."
+                    }
+                    .onFailure { err ->
+                        _authError.value = err.message ?: "Impossible de modifier le mot de passe."
+                    }
+            } finally {
+                _authBusy.value = false
+            }
+        }
+    }
+
+    fun changeAccountEmail(currentPassword: String, newEmail: String) {
+        val activeSession = currentAuthSession ?: return
+        if (_authBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _authBusy.value = true
+            _authError.value = null
+            _authInfoMessage.value = null
+            try {
+                val verifyRes = authService.signIn(activeSession.email, currentPassword)
+                val verifiedSession = verifyRes.getOrElse {
+                    _authError.value = "Mot de passe actuel incorrect."
+                    return@launch
+                }
+                currentAuthSession = verifiedSession
+                authSessionStore.saveSession(verifiedSession)
+
+                authService.updateEmail(verifiedSession.accessToken, newEmail)
+                    .onSuccess { updatedUser ->
+                        val refreshedSession = verifiedSession.copy(
+                            email = updatedUser.email.ifBlank { verifiedSession.email },
+                            emailConfirmed = updatedUser.emailConfirmed,
+                            isAnonymous = updatedUser.isAnonymous,
+                            pendingEmail = updatedUser.pendingEmail
+                        )
+                        currentAuthSession = refreshedSession
+                        authSessionStore.saveSession(refreshedSession)
+                        _authState.value = AuthState.Authenticated(refreshedSession)
+                        _authInfoMessage.value = "Demande envoyée : confirmez le changement via le lien reçu par email."
+                    }
+                    .onFailure { err ->
+                        _authError.value = err.message ?: "Impossible de modifier l'adresse email."
+                    }
+            } finally {
+                _authBusy.value = false
+            }
+        }
+    }
+
+    fun linkEmailAndPassword(email: String, password: String) {
+        val activeSession = currentAuthSession ?: return
+        if (_authBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _authBusy.value = true
+            _authError.value = null
+            _authInfoMessage.value = null
+            try {
+                val freshToken = if (activeSession.isExpired()) {
+                    refreshAccessTokenIfPossible() ?: activeSession.accessToken
+                } else {
+                    activeSession.accessToken
+                }
+                val normalized = AuthValidator.normalizeEmail(email)
+                authService.linkEmailAndPassword(freshToken, normalized, password)
+                    .onSuccess { updatedUser ->
+                        val refreshed = authService.refreshSession(activeSession.refreshToken).getOrNull()
+                        val updatedSession = (refreshed ?: activeSession).copy(
+                            email = updatedUser.email.ifBlank { refreshed?.email.orEmpty() },
+                            emailConfirmed = updatedUser.emailConfirmed,
+                            isAnonymous = updatedUser.isAnonymous && updatedUser.email.isBlank(),
+                            pendingEmail = updatedUser.pendingEmail ?: if (updatedUser.email.isBlank()) normalized else null
+                        )
+                        currentAuthSession = updatedSession
+                        authSessionStore.saveSession(updatedSession)
+                        _authState.value = AuthState.Authenticated(updatedSession)
+                        _authInfoMessage.value = if (updatedSession.hasLinkedEmail && updatedSession.emailConfirmed) {
+                            "Compte sauvegardé et sécurisé avec $normalized !"
+                        } else {
+                            "Email de confirmation envoyé à $normalized. Cliquez sur le lien reçu pour finaliser la sauvegarde de votre compte."
+                        }
+                    }
+                    .onFailure { err ->
+                        _authError.value = err.message ?: "Impossible d'associer cette adresse email."
+                    }
+            } finally {
+                _authBusy.value = false
+            }
+        }
+    }
+
+    fun refreshAuthAccountStatus() {
+        val activeSession = currentAuthSession ?: return
+        if (_authBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _authBusy.value = true
+            _authError.value = null
+            try {
+                val refreshed = authService.refreshSession(activeSession.refreshToken).getOrNull()
+                val base = refreshed ?: activeSession
+                val user = authService.fetchCurrentUser(base.accessToken).getOrNull()
+                if (user != null) {
+                    val updated = base.copy(
+                        email = user.email,
+                        emailConfirmed = user.emailConfirmed,
+                        callsign = user.callsign ?: base.callsign,
+                        isAnonymous = user.isAnonymous,
+                        pendingEmail = user.pendingEmail
+                    )
+                    currentAuthSession = updated
+                    authSessionStore.saveSession(updated)
+                    _authState.value = AuthState.Authenticated(updated)
+                    if (updated.hasLinkedEmail && updated.emailConfirmed) {
+                        _authInfoMessage.value = "Compte vérifié et sauvegardé (${updated.email})."
+                    } else if (!updated.pendingEmail.isNullOrBlank()) {
+                        _authInfoMessage.value = "En attente de validation du lien envoyé à ${updated.pendingEmail}."
+                    }
+                }
+            } finally {
+                _authBusy.value = false
+            }
+        }
+    }
+
+    fun signOut() {
+        if (_authBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _authBusy.value = true
+            try {
+                if (_liveMatch.value != null) {
+                    abortMatch()
+                } else if (activeRemoteMatchId != null) {
+                    leaveSalon()
+                }
+                val token = currentAuthSession?.accessToken
+                if (!token.isNullOrBlank()) {
+                    runCatching { authService.signOut(token) }
+                }
+                authSessionStore.clearSession()
+                repository.clearAuthenticatedPlayerId()
+                currentAuthSession = null
+                myPlayerId = ""
+                _liveMatch.value = null
+                _authError.value = null
+                _authInfoMessage.value = null
+                _pendingConfirmationEmail.value = null
+                _authState.value = AuthState.Unauthenticated
+            } finally {
+                _authBusy.value = false
+            }
+        }
+    }
+
+    fun deleteAccount(currentPassword: String?) {
+        val activeSession = currentAuthSession ?: return
+        if (_authBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _authBusy.value = true
+            _authError.value = null
+            _authInfoMessage.value = null
+            try {
+                val verifiedSession = if (activeSession.hasLinkedEmail) {
+                    val pwd = currentPassword.orEmpty()
+                    if (pwd.isBlank()) {
+                        _authError.value = "Saisissez votre mot de passe actuel pour confirmer."
+                        return@launch
+                    }
+                    val verifyRes = authService.signIn(activeSession.email, pwd)
+                    verifyRes.getOrElse {
+                        _authError.value = "Mot de passe actuel incorrect."
+                        return@launch
+                    }.also { fresh ->
+                        currentAuthSession = fresh
+                        authSessionStore.saveSession(fresh)
+                    }
+                } else {
+                    activeSession
+                }
+
+                if (_liveMatch.value != null) {
+                    abortMatch()
+                } else if (activeRemoteMatchId != null) {
+                    leaveSalon()
+                }
+
+                supabaseService.deleteMyAccount().onSuccess {
+                    runCatching { authService.signOut(verifiedSession.accessToken) }
+                    authSessionStore.clearSession()
+                    repository.clearAuthenticatedPlayerId()
+                    repository.clearHistory()
+                    currentAuthSession = null
+                    myPlayerId = ""
+                    _liveMatch.value = null
+                    _authState.value = AuthState.Unauthenticated
+                    _authInfoMessage.value = "Votre compte a été supprimé."
+                }.onFailure { err ->
+                    _authError.value = err.message ?: "Impossible de supprimer le compte."
+                }
+            } finally {
+                _authBusy.value = false
+            }
         }
     }
 
@@ -541,17 +1117,20 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateLobbyDuration(minutes: Int) {
-        _lobbyConfig.update { it.copy(durationSeconds = minutes * 60) }
+        val clamped = minutes.coerceIn(MatchLimits.MIN_DURATION_MINUTES, MatchLimits.MAX_DURATION_MINUTES)
+        _lobbyConfig.update { it.copy(durationSeconds = clamped * 60) }
         scheduleHostLobbySync()
     }
 
     fun updateLobbyPingInterval(seconds: Int) {
-        _lobbyConfig.update { it.copy(pingIntervalSeconds = seconds) }
+        val clamped = seconds.coerceIn(MatchLimits.MIN_PING_INTERVAL_SECONDS, MatchLimits.MAX_PING_INTERVAL_SECONDS)
+        _lobbyConfig.update { it.copy(pingIntervalSeconds = clamped) }
         scheduleHostLobbySync()
     }
 
     fun updateLobbyHeadStart(seconds: Int) {
-        _lobbyConfig.update { it.copy(headStartSeconds = seconds.coerceIn(0, 180)) }
+        val clamped = seconds.coerceIn(MatchLimits.MIN_HEAD_START_SECONDS, MatchLimits.MAX_HEAD_START_SECONDS)
+        _lobbyConfig.update { it.copy(headStartSeconds = clamped) }
         scheduleHostLobbySync()
     }
 
@@ -582,11 +1161,12 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
 
     fun updateLobbyRadius(meters: Double) {
         _lobbyConfig.update { current ->
-            val clampedRadius = meters.coerceIn(100.0, 3000.0)
-            val maxMin = (clampedRadius - 50.0).coerceAtLeast(50.0)
+            val clampedRadius = meters.coerceIn(MatchLimits.MIN_ZONE_RADIUS_METERS, MatchLimits.MAX_ZONE_RADIUS_METERS)
+            val maxMin = (clampedRadius - 50.0)
+                .coerceIn(MatchLimits.MIN_STORM_MIN_RADIUS_METERS, MatchLimits.MAX_STORM_MIN_RADIUS_METERS)
             current.copy(
                 initialRadiusMeters = clampedRadius,
-                stormMinRadiusMeters = current.stormMinRadiusMeters.coerceIn(50.0, maxMin)
+                stormMinRadiusMeters = current.stormMinRadiusMeters.coerceIn(MatchLimits.MIN_STORM_MIN_RADIUS_METERS, maxMin)
             )
         }
         scheduleHostLobbySync()
@@ -598,7 +1178,8 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateLobbyStormWaveInterval(seconds: Int) {
-        _lobbyConfig.update { it.copy(stormWaveIntervalSeconds = seconds.coerceIn(30, 300)) }
+        val clamped = seconds.coerceIn(MatchLimits.MIN_STORM_WAVE_INTERVAL_SECONDS, MatchLimits.MAX_STORM_WAVE_INTERVAL_SECONDS)
+        _lobbyConfig.update { it.copy(stormWaveIntervalSeconds = clamped) }
         scheduleHostLobbySync()
     }
 
@@ -609,8 +1190,9 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
 
     fun updateLobbyStormMinRadius(meters: Double) {
         _lobbyConfig.update { current ->
-            val maxMin = (current.initialRadiusMeters - 50.0).coerceAtLeast(50.0)
-            current.copy(stormMinRadiusMeters = meters.coerceIn(50.0, maxMin))
+            val maxMin = (current.initialRadiusMeters - 50.0)
+                .coerceIn(MatchLimits.MIN_STORM_MIN_RADIUS_METERS, MatchLimits.MAX_STORM_MIN_RADIUS_METERS)
+            current.copy(stormMinRadiusMeters = meters.coerceIn(MatchLimits.MIN_STORM_MIN_RADIUS_METERS, maxMin))
         }
         scheduleHostLobbySync()
     }
@@ -1482,6 +2064,9 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
             if (supabaseService.isConfigured) {
+                currentAuthSession?.accessToken?.let { token ->
+                    authService.updateUserCallsignMetadata(token, clean)
+                }
                 supabaseService.upsertPlayerProfile(myPlayerId, clean, avatarData = preferences.value.avatarData).onSuccess {
                     syncPlayerAndStatsWithServer(clean, preferences.value.avatarData, isDefaultCallsign = false)
                 }
