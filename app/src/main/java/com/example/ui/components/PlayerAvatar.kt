@@ -62,14 +62,20 @@ object AvatarCodec {
             val xOffset = ((sourceBitmap.width - size) / 2).coerceAtLeast(0)
             val yOffset = ((sourceBitmap.height - size) / 2).coerceAtLeast(0)
             val cropped = Bitmap.createBitmap(sourceBitmap, xOffset, yOffset, size, size)
-            val scaled = if (size != 128) {
-                Bitmap.createScaledBitmap(cropped, 128, 128, true)
+            val targetPx = 96
+            val scaled = if (size != targetPx) {
+                Bitmap.createScaledBitmap(cropped, targetPx, targetPx, true)
             } else {
                 cropped
             }
 
             val out = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                scaled.compress(Bitmap.CompressFormat.WEBP_LOSSY, 68, out)
+            } else {
+                @Suppress("DEPRECATION")
+                scaled.compress(Bitmap.CompressFormat.WEBP, 68, out)
+            }
             val bytes = out.toByteArray()
             if (scaled != cropped) scaled.recycle()
             if (cropped != sourceBitmap) cropped.recycle()

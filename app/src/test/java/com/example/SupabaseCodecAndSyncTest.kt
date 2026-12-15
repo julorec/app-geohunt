@@ -992,6 +992,40 @@ class SupabaseCodecAndSyncTest {
         assertEquals(2, finishedView.size)
         assertTrue(finishedView.all { it.lat == 0.0 && it.lon == 0.0 && it.bearingDeg == 0.0 && it.accuracyMeters == 0f && it.secretCode.isEmpty() })
     }
+
+    @Test
+    fun compactActiveMatchTickDecodesWithoutMatchRowOrAvatars() {
+        val compactTickJson = """
+            {
+              "found": true,
+              "match_id": "match-compact-1",
+              "status": "HUNTING",
+              "outcome": null,
+              "last_captured_player_id": "runner-2",
+              "server_elapsed_sec": 125,
+              "match_row": null,
+              "players": [
+                {"player_id":"hunter-1","callsign":"Chasseur","avatar_data":null,"role":"HUNTER","is_human":true,"is_host":true,"is_ready":true,"secret_code":"","captured":false,"out_of_zone":false,"lat":48.8566,"lon":2.3522,"bearing_deg":45.0,"accuracy_meters":8.0,"last_ping_lat":null,"last_ping_lon":null,"last_ping_at_sec":null},
+                {"player_id":"runner-1","callsign":"Fuyard","avatar_data":null,"role":"RUNNER","is_human":true,"is_host":false,"is_ready":true,"secret_code":"","captured":false,"out_of_zone":false,"lat":0.0,"lon":0.0,"bearing_deg":0.0,"accuracy_meters":0.0,"last_ping_lat":48.8580,"last_ping_lon":2.3530,"last_ping_at_sec":120}
+              ]
+            }
+        """.trimIndent()
+
+        val tick = SupabaseCodec.decodeActiveMatchTick(
+            json = compactTickJson,
+            viewerPlayerId = "hunter-1",
+            viewerCallsign = "Chasseur"
+        )
+        assertTrue(tick != null)
+        assertEquals("match-compact-1", tick?.matchId)
+        assertEquals("HUNTING", tick?.status)
+        assertEquals(125, tick?.serverElapsedSec)
+        assertEquals("runner-2", tick?.lastCapturedPlayerId)
+        assertNull(tick?.fullLobbySnapshot)
+        assertEquals(2, tick?.players?.size)
+        assertNull(tick?.players?.first()?.avatarData)
+        assertEquals(120, tick?.players?.first { it.playerId == "runner-1" }?.lastPingAtSec)
+    }
 }
 
 

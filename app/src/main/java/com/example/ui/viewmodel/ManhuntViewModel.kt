@@ -69,6 +69,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
@@ -115,6 +116,8 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     private var lastGpsPushEpochMs: Long = 0L
     @Volatile
     private var lastPushedPoint: GeoPoint? = null
+    @Volatile
+    private var lastPushedOutOfZone: Boolean = false
     private val matchSavedForCurrentSession = AtomicBoolean(false)
     @Volatile
     private var wasLocalRunnerOutOfZone = false
@@ -124,6 +127,15 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     private var isAppInForeground = true
     @Volatile
     private var isGpsHighAccuracyActive = false
+
+    // Bandwidth optimization caches & single-flight guards
+    private val cachedAvatarsByPlayerId = ConcurrentHashMap<String, String>()
+    private val avatarFetchedPlayerIds = ConcurrentHashMap.newKeySet<String>()
+    private val isRealtimeConnected = AtomicBoolean(false)
+    private val activeSyncInFlight = AtomicBoolean(false)
+    private val lobbySyncInFlight = AtomicBoolean(false)
+    @Volatile
+    private var lastActiveSyncCompletedMs: Long = 0L
 
     val arenas: StateFlow<List<ArenaEntity>> = repository.arenas
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
@@ -927,14 +939,23 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                 val now = System.currentTimeMillis()
                 if (remoteMatchId != null &&
                     supabaseService.isConfigured &&
-                    human != null
+                    human != null &&
+                    !human.captured
                 ) {
                     val elapsedMs = now - lastGpsPushEpochMs
                     val movedMeters = lastPushedPoint?.let { GeoUtils.distanceMeters(it, human.position) } ?: Double.MAX_VALUE
-                    val shouldPush = elapsedMs >= 2500L && (movedMeters >= 2.0 || elapsedMs >= 6000L)
+                    val currentOutOfZone = human.role == PlayerRole.RUNNER && human.outOfZone
+                    val outOfZoneChanged = currentOutOfZone != lastPushedOutOfZone
+                    val shouldPush = when {
+                        outOfZoneChanged && elapsedMs >= 1_200L -> true
+                        (movedMeters >= 3.5 || currentOutOfZone) && elapsedMs >= 3_000L -> true
+                        elapsedMs >= 12_000L -> true
+                        else -> false
+                    }
                     if (shouldPush) {
                         lastGpsPushEpochMs = now
                         lastPushedPoint = human.position
+                        lastPushedOutOfZone = currentOutOfZone
                         viewModelScope.launch(Dispatchers.IO) {
                             supabaseService.pushHumanPosition(
                                 matchId = remoteMatchId,
@@ -942,7 +963,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                                 position = human.position,
                                 bearingDeg = human.bearingDeg,
                                 accuracyMeters = reading.accuracyMeters,
-                                outOfZone = human.role == PlayerRole.RUNNER && !human.captured && human.outOfZone
+                                outOfZone = currentOutOfZone
                             )
                         }
                     }
@@ -1364,6 +1385,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                 avatarData = prefs.avatarData
             ).onSuccess { snapshot ->
                 _serverSyncState.value = ServerSyncState.CONNECTED
+                rememberAvatarsFromSnapshot(snapshot, avatarsIncluded = true)
                 applyRemoteLobbySnapshot(snapshot)
                 if (snapshot.status == "PREPARATION" || snapshot.status == "HUNTING") {
                     startRealtimeAndLobbyWatcher(snapshot.matchId, snapshot.sessionCode)
@@ -1406,6 +1428,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
             supabaseService.createOrUpdateHostMatch(myPlayerId, current, hostAvatarData = prefs.avatarData).onSuccess { snapshot ->
                 _serverSyncState.value = ServerSyncState.CONNECTED
                 activeRemoteMatchId = snapshot.matchId
+                rememberAvatarsFromSnapshot(snapshot, avatarsIncluded = true)
                 mergeRemoteHumansIntoHostLobby(snapshot)
                 _lobbySyncMessage.value = "En ligne · En attente des joueurs (${snapshot.config.lobbyPlayers.size})"
                 if (realtimeSocket == null) {
@@ -1416,6 +1439,18 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
             }.onFailure { err ->
                 _serverSyncState.value = ServerSyncState.OFFLINE
                 _lobbySyncMessage.value = "Erreur serveur : ${err.message ?: "vérifiez votre connexion"}"
+            }
+        }
+    }
+
+    private fun rememberAvatarsFromSnapshot(snapshot: RemoteMatchSnapshot, avatarsIncluded: Boolean) {
+        snapshot.players.forEach { rp ->
+            val data = rp.avatarData
+            if (!data.isNullOrBlank()) {
+                cachedAvatarsByPlayerId[rp.playerId] = data
+            }
+            if (avatarsIncluded) {
+                avatarFetchedPlayerIds.add(rp.playerId)
             }
         }
     }
@@ -1436,7 +1471,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                     val rp = remoteById[lp.id]
                     rp?.copy(
                         callsign = rp.callsign,
-                        avatarData = rp.avatarData ?: lp.avatarData,
+                        avatarData = rp.avatarData ?: cachedAvatarsByPlayerId[lp.id] ?: lp.avatarData,
                         role = lp.role
                     )
                 }
@@ -1447,6 +1482,8 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                     remotePlayer.id != myPlayerId &&
                     !remotePlayer.isHost &&
                     remotePlayer.id !in existingIds
+            }.map { rp ->
+                rp.copy(avatarData = rp.avatarData ?: cachedAvatarsByPlayerId[rp.id])
             }
             syncCounts(current.copy(lobbyPlayers = updatedExisting + newHumanGuests))
         }
@@ -1454,11 +1491,20 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
 
     private fun applyRemoteLobbySnapshot(snapshot: RemoteMatchSnapshot) {
         activeRemoteMatchId = snapshot.matchId
-        _lobbyConfig.value = syncCounts(snapshot.config)
+        val myAvatar = preferences.value.avatarData
+        val hydratedPlayers = snapshot.config.lobbyPlayers.map { lp ->
+            val hydratedAvatar = when {
+                lp.id == "human" -> lp.avatarData ?: myAvatar
+                else -> lp.avatarData ?: cachedAvatarsByPlayerId[lp.id]
+            }
+            if (hydratedAvatar != lp.avatarData) lp.copy(avatarData = hydratedAvatar) else lp
+        }
+        _lobbyConfig.value = syncCounts(snapshot.config.copy(lobbyPlayers = hydratedPlayers))
     }
 
     private fun startRealtimeAndLobbyWatcher(matchId: String, sessionCode: String) {
         activeRemoteMatchId = matchId
+        isRealtimeConnected.set(false)
         realtimeEventJob?.cancel()
         realtimeSocket?.close()
 
@@ -1470,31 +1516,36 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
             socket.events.collect { event ->
                 when (event) {
                     is RealtimeMatchEvent.Connected -> {
+                        isRealtimeConnected.set(true)
                         if (hasConnectedBefore) {
                             if (_liveMatch.value == null) {
                                 refreshLobbyFromServer(matchId)
                             } else {
-                                syncActiveRemotePlayersOnce(matchId)
+                                syncActiveRemotePlayersOnce(matchId, force = true)
                             }
                         }
                         hasConnectedBefore = true
                     }
                     is RealtimeMatchEvent.MatchStarted -> {
                         if (_liveMatch.value == null) {
+                            val needAvatars = avatarFetchedPlayerIds.isEmpty()
                             var snap = supabaseService.fetchMatchSnapshot(
-                                matchId,
-                                myPlayerId,
-                                preferences.value.callsign
+                                matchId = matchId,
+                                viewerPlayerId = myPlayerId,
+                                viewerCallsign = preferences.value.callsign,
+                                includeAvatars = needAvatars
                             ).getOrNull()
                             if (snap != null && snap.status == "LOBBY") {
                                 delay(350L)
                                 snap = supabaseService.fetchMatchSnapshot(
-                                    matchId,
-                                    myPlayerId,
-                                    preferences.value.callsign
+                                    matchId = matchId,
+                                    viewerPlayerId = myPlayerId,
+                                    viewerCallsign = preferences.value.callsign,
+                                    includeAvatars = false
                                 ).getOrNull() ?: snap
                             }
                             if (snap != null) {
+                                rememberAvatarsFromSnapshot(snap, avatarsIncluded = needAvatars)
                                 withContext(Dispatchers.Main) { launchMatchFromSnapshot(snap) }
                             }
                         }
@@ -1503,15 +1554,17 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                         if (_liveMatch.value == null) {
                             refreshLobbyFromServer(matchId)
                         } else {
-                            syncActiveRemotePlayersOnce(matchId)
+                            syncActiveRemotePlayersOnce(matchId, force = false)
                         }
                     }
                     is RealtimeMatchEvent.PingWaveEmitted,
                     is RealtimeMatchEvent.RunnerCaptured,
                     is RealtimeMatchEvent.MatchFinished -> {
-                        syncActiveRemotePlayersOnce(matchId)
+                        syncActiveRemotePlayersOnce(matchId, force = true)
                     }
-                    is RealtimeMatchEvent.Disconnected -> Unit
+                    is RealtimeMatchEvent.Disconnected -> {
+                        isRealtimeConnected.set(false)
+                    }
                 }
             }
         }
@@ -1519,58 +1572,86 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         lobbySyncJob?.cancel()
         lobbySyncJob = viewModelScope.launch(Dispatchers.IO) {
             while (isActive && _liveMatch.value == null) {
-                delay(2500L)
-                refreshLobbyFromServer(matchId)
+                val pollMs = if (isRealtimeConnected.get()) 8_000L else 2_500L
+                delay(pollMs)
+                if (_liveMatch.value == null) {
+                    refreshLobbyFromServer(matchId)
+                }
             }
         }
     }
 
     private suspend fun refreshLobbyFromServer(matchId: String) {
-        val wasHost = _lobbyConfig.value.isHost
-        val snap = supabaseService.fetchMatchSnapshot(
-            matchId = matchId,
-            viewerPlayerId = myPlayerId,
-            viewerCallsign = preferences.value.callsign
-        ).getOrNull() ?: return
+        if (!lobbySyncInFlight.compareAndSet(false, true)) return
+        try {
+            val wasHost = _lobbyConfig.value.isHost
+            val initialIncludeAvatars = avatarFetchedPlayerIds.isEmpty()
+            var fetchedWithAvatars = initialIncludeAvatars
+            var snap = supabaseService.fetchMatchSnapshot(
+                matchId = matchId,
+                viewerPlayerId = myPlayerId,
+                viewerCallsign = preferences.value.callsign,
+                includeAvatars = initialIncludeAvatars
+            ).getOrNull() ?: return
 
-        if (snap.status == "ABORTED") {
-            _lobbySyncMessage.value = "Salon fermé."
-            return
-        }
-        if (snap.status == "FINISHED") {
-            _lobbySyncMessage.value = "En attente de réouverture du salon par l'hôte..."
-            return
-        }
-
-        if (snap.status == "PREPARATION" || snap.status == "HUNTING") {
-            if (_liveMatch.value == null) {
-                withContext(Dispatchers.Main) {
-                    launchMatchFromSnapshot(snap)
+            if (!fetchedWithAvatars &&
+                snap.status == "LOBBY" &&
+                snap.players.any { it.playerId != myPlayerId && it.playerId !in avatarFetchedPlayerIds }
+            ) {
+                val hydrated = supabaseService.fetchMatchSnapshot(
+                    matchId = matchId,
+                    viewerPlayerId = myPlayerId,
+                    viewerCallsign = preferences.value.callsign,
+                    includeAvatars = true
+                ).getOrNull()
+                if (hydrated != null) {
+                    snap = hydrated
+                    fetchedWithAvatars = true
                 }
             }
-            return
-        }
+            rememberAvatarsFromSnapshot(snap, avatarsIncluded = fetchedWithAvatars)
 
-        val isNowHost = snap.config.isHost
-        if (isNowHost && !wasHost) {
-            applyRemoteLobbySnapshot(snap)
-            _lobbySyncMessage.value = "L'hôte a quitté · Vous êtes maintenant l'hôte !"
-        } else if (isNowHost) {
-            mergeRemoteHumansIntoHostLobby(snap)
-            val guestsCount = _lobbyConfig.value.nonHostPlayers.size
-            val readyCount = _lobbyConfig.value.nonHostPlayers.count { it.isReady }
-            _lobbySyncMessage.value = if (guestsCount > 0) {
-                "En ligne · $readyCount/$guestsCount joueur(s) prêt(s)"
-            } else {
-                "En ligne · En attente d'autres joueurs..."
+            if (snap.status == "ABORTED") {
+                _lobbySyncMessage.value = "Salon fermé."
+                return
             }
-        } else {
-            applyRemoteLobbySnapshot(snap)
-            _lobbySyncMessage.value = if (snap.config.amIReady) {
-                "Prêt · En attente du lancement par ${snap.config.hostCallsign}"
-            } else {
-                "Appuyez sur Je suis prêt pour démarrer"
+            if (snap.status == "FINISHED") {
+                _lobbySyncMessage.value = "En attente de réouverture du salon par l'hôte..."
+                return
             }
+
+            if (snap.status == "PREPARATION" || snap.status == "HUNTING") {
+                if (_liveMatch.value == null) {
+                    withContext(Dispatchers.Main) {
+                        launchMatchFromSnapshot(snap)
+                    }
+                }
+                return
+            }
+
+            val isNowHost = snap.config.isHost
+            if (isNowHost && !wasHost) {
+                applyRemoteLobbySnapshot(snap)
+                _lobbySyncMessage.value = "L'hôte a quitté · Vous êtes maintenant l'hôte !"
+            } else if (isNowHost) {
+                mergeRemoteHumansIntoHostLobby(snap)
+                val guestsCount = _lobbyConfig.value.nonHostPlayers.size
+                val readyCount = _lobbyConfig.value.nonHostPlayers.count { it.isReady }
+                _lobbySyncMessage.value = if (guestsCount > 0) {
+                    "En ligne · $readyCount/$guestsCount joueur(s) prêt(s)"
+                } else {
+                    "En ligne · En attente d'autres joueurs..."
+                }
+            } else {
+                applyRemoteLobbySnapshot(snap)
+                _lobbySyncMessage.value = if (snap.config.amIReady) {
+                    "Prêt · En attente du lancement par ${snap.config.hostCallsign}"
+                } else {
+                    "Appuyez sur Je suis prêt pour démarrer"
+                }
+            }
+        } finally {
+            lobbySyncInFlight.set(false)
         }
     }
 
@@ -1625,6 +1706,10 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         lobbySyncJob?.cancel()
         remoteMatchSyncJob?.cancel()
         matchSavedForCurrentSession.set(false)
+        lastGpsPushEpochMs = 0L
+        lastPushedPoint = null
+        lastPushedOutOfZone = false
+        lastActiveSyncCompletedMs = 0L
 
         val prefs = preferences.value
         val gpsCenter = _liveGps.value?.point
@@ -1755,90 +1840,115 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun computeActiveSyncIntervalMs(state: LiveMatchState): Long {
+        val human = state.humanAgent
+        val baseMs = when {
+            state.phase == MatchPhase.PREPARATION -> 4_000L
+            human == null || human.captured -> 5_000L
+            human.role == PlayerRole.HUNTER -> 3_000L
+            else -> {
+                val activeFellowRunners = state.agents.count {
+                    !it.isHuman && it.role == PlayerRole.RUNNER && !it.captured
+                }
+                if (activeFellowRunners > 0) 3_500L else 6_000L
+            }
+        }
+        return if (isRealtimeConnected.get()) baseMs else baseMs.coerceAtMost(3_500L)
+    }
+
     private fun startActiveMatchRemoteSync(matchId: String) {
         remoteMatchSyncJob?.cancel()
         remoteMatchSyncJob = viewModelScope.launch(Dispatchers.IO) {
-            syncActiveRemotePlayersOnce(matchId)
+            syncActiveRemotePlayersOnce(matchId, force = true)
             while (isActive) {
                 val state = _liveMatch.value ?: break
                 if (state.phase == MatchPhase.FINISHED) break
-                delay(2500L)
-                syncActiveRemotePlayersOnce(matchId)
+                delay(computeActiveSyncIntervalMs(state))
+                syncActiveRemotePlayersOnce(matchId, force = false)
             }
         }
     }
 
-    private suspend fun syncActiveRemotePlayersOnce(matchId: String) {
-        val snap = supabaseService.fetchMatchSnapshot(
-            matchId = matchId,
-            viewerPlayerId = myPlayerId,
-            viewerCallsign = preferences.value.callsign
-        ).getOrNull() ?: return
+    private suspend fun syncActiveRemotePlayersOnce(matchId: String, force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastActiveSyncCompletedMs < 900L) return
+        if (!activeSyncInFlight.compareAndSet(false, true)) return
+        try {
+            val tick = supabaseService.fetchActiveMatchTick(
+                matchId = matchId,
+                viewerPlayerId = myPlayerId,
+                viewerCallsign = preferences.value.callsign
+            ).getOrNull() ?: return
 
-        val remoteSyncList = snap.players.map { rp ->
-            RemoteAgentSync(
-                id = rp.playerId,
-                callsign = rp.callsign,
-                role = rp.role,
-                position = GeoPoint(rp.lat, rp.lon),
-                bearingDeg = rp.bearingDeg,
-                captured = rp.captured,
-                outOfZone = rp.outOfZone,
-                lastPingPosition = if (rp.lastPingLat != null && rp.lastPingLon != null) {
-                    GeoPoint(rp.lastPingLat, rp.lastPingLon)
-                } else {
-                    null
-                },
-                lastPingAtSec = rp.lastPingAtSec,
-                secretCode = rp.secretCode,
-                avatarData = rp.avatarData
-            )
-        }
-        val parsedOutcome = snap.outcome?.let { name -> MatchOutcome.entries.firstOrNull { it.name == name } }
-
-        withContext(Dispatchers.Main) {
-            var prevPingSec: Int? = null
-            var shouldApplyLobbySnap = false
-            var mergedResult: LiveMatchState? = null
-
-            _liveMatch.update { current ->
-                if (current == null) return@update null
-                prevPingSec = current.pings.firstOrNull { !it.isOutOfZoneAlert }?.emittedAtSecond
-                var merged = engine.mergeRemotePlayers(
-                    state = current,
-                    localPlayerId = myPlayerId,
-                    remotePlayers = remoteSyncList,
-                    serverLastCapturedPlayerId = snap.lastCapturedPlayerId
+            val remoteSyncList = tick.players.map { rp ->
+                val resolvedAvatar = rp.avatarData ?: cachedAvatarsByPlayerId[rp.playerId]
+                RemoteAgentSync(
+                    id = rp.playerId,
+                    callsign = rp.callsign,
+                    role = rp.role,
+                    position = GeoPoint(rp.lat, rp.lon),
+                    bearingDeg = rp.bearingDeg,
+                    captured = rp.captured,
+                    outOfZone = rp.outOfZone,
+                    lastPingPosition = if (rp.lastPingLat != null && rp.lastPingLon != null) {
+                        GeoPoint(rp.lastPingLat, rp.lastPingLon)
+                    } else {
+                        null
+                    },
+                    lastPingAtSec = rp.lastPingAtSec,
+                    secretCode = rp.secretCode,
+                    avatarData = resolvedAvatar
                 )
-                if (snap.serverElapsedSec > 0 || snap.status == "FINISHED" || snap.status == "ABORTED" || snap.status == "HUNTING") {
-                    merged = engine.syncClockWithServer(
-                        state = merged,
-                        serverStatus = snap.status,
-                        serverOutcome = parsedOutcome,
-                        serverElapsedSeconds = snap.serverElapsedSec,
-                        localPlayerId = myPlayerId,
-                        serverLastCapturedPlayerId = snap.lastCapturedPlayerId
-                    )
-                }
-                if (snap.status == "LOBBY" && current.phase == MatchPhase.FINISHED) {
-                    shouldApplyLobbySnap = true
-                }
-                mergedResult = merged
-                merged
             }
+            val parsedOutcome = tick.outcome?.let { name -> MatchOutcome.entries.firstOrNull { it.name == name } }
 
-            if (shouldApplyLobbySnap) {
-                applyRemoteLobbySnapshot(snap)
+            withContext(Dispatchers.Main) {
+                var prevPingSec: Int? = null
+                var shouldApplyLobbySnap = false
+                var mergedResult: LiveMatchState? = null
+
+                _liveMatch.update { current ->
+                    if (current == null) return@update null
+                    prevPingSec = current.pings.firstOrNull { !it.isOutOfZoneAlert }?.emittedAtSecond
+                    var merged = engine.mergeRemotePlayers(
+                        state = current,
+                        localPlayerId = myPlayerId,
+                        remotePlayers = remoteSyncList,
+                        serverLastCapturedPlayerId = tick.lastCapturedPlayerId
+                    )
+                    if (tick.serverElapsedSec > 0 || tick.status == "FINISHED" || tick.status == "ABORTED" || tick.status == "HUNTING") {
+                        merged = engine.syncClockWithServer(
+                            state = merged,
+                            serverStatus = tick.status,
+                            serverOutcome = parsedOutcome,
+                            serverElapsedSeconds = tick.serverElapsedSec,
+                            localPlayerId = myPlayerId,
+                            serverLastCapturedPlayerId = tick.lastCapturedPlayerId
+                        )
+                    }
+                    if (tick.status == "LOBBY" && current.phase == MatchPhase.FINISHED) {
+                        shouldApplyLobbySnap = true
+                    }
+                    mergedResult = merged
+                    merged
+                }
+
+                if (shouldApplyLobbySnap && tick.fullLobbySnapshot != null) {
+                    applyRemoteLobbySnapshot(tick.fullLobbySnapshot)
+                }
+                val merged = mergedResult ?: return@withContext
+                handleOutOfZoneAlertTransition(merged)
+                val newPingSec = merged.pings.firstOrNull { !it.isOutOfZoneAlert }?.emittedAtSecond
+                if (newPingSec != null && newPingSec != prevPingSec) {
+                    hapticManager.pulsePing(preferences.value.hapticsEnabled)
+                }
+                if (merged.phase == MatchPhase.FINISHED) {
+                    persistFinishedMatch(merged)
+                }
             }
-            val merged = mergedResult ?: return@withContext
-            handleOutOfZoneAlertTransition(merged)
-            val newPingSec = merged.pings.firstOrNull { !it.isOutOfZoneAlert }?.emittedAtSecond
-            if (newPingSec != null && newPingSec != prevPingSec) {
-                hapticManager.pulsePing(preferences.value.hapticsEnabled)
-            }
-            if (merged.phase == MatchPhase.FINISHED) {
-                persistFinishedMatch(merged)
-            }
+        } finally {
+            lastActiveSyncCompletedMs = System.currentTimeMillis()
+            activeSyncInFlight.set(false)
         }
     }
 
@@ -1884,7 +1994,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                                     put("converted_to_hunter", captureRes.convertedToHunter)
                                 }
                             )
-                            syncActiveRemotePlayersOnce(remoteMatchId)
+                            syncActiveRemotePlayersOnce(remoteMatchId, force = true)
                         }
                         onResult(null)
                     } else {
@@ -2145,6 +2255,15 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         realtimeSocket?.close()
         realtimeSocket = null
         activeRemoteMatchId = null
+        isRealtimeConnected.set(false)
+        activeSyncInFlight.set(false)
+        lobbySyncInFlight.set(false)
+        lastActiveSyncCompletedMs = 0L
+        lastGpsPushEpochMs = 0L
+        lastPushedPoint = null
+        lastPushedOutOfZone = false
+        cachedAvatarsByPlayerId.clear()
+        avatarFetchedPlayerIds.clear()
         _lobbySyncMessage.value = null
     }
 

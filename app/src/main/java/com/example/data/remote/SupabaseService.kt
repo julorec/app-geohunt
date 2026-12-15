@@ -92,6 +92,9 @@ class SupabaseService(
             msg.contains("storm_", ignoreCase = true)
     }
 
+    @Volatile
+    private var compactMatchStateRpcSupported: Boolean = true
+
     private fun isRpcMissingError(err: Throwable?): Boolean {
         val msg = err?.message.orEmpty()
         return msg.contains("HTTP 404", ignoreCase = true) ||
@@ -543,16 +546,33 @@ class SupabaseService(
     suspend fun fetchMatchSnapshot(
         matchId: String,
         viewerPlayerId: String,
-        viewerCallsign: String
+        viewerCallsign: String,
+        includeAvatars: Boolean = true
     ): Result<RemoteMatchSnapshot> {
+        val useCompactParams = !includeAvatars && compactMatchStateRpcSupported
         val rpcPayload = JSONObject().apply {
             put("p_match_id", matchId)
             put("p_viewer_player_id", viewerPlayerId)
+            if (useCompactParams) {
+                put("p_include_avatars", false)
+                put("p_include_match_row", true)
+            }
         }.toString()
         val rpcReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/get_match_state")
             .post(rpcPayload.toRequestBody(jsonMediaType))
             .build()
-        val rpcRes = execute(rpcReq)
+        var rpcRes = execute(rpcReq)
+        if (useCompactParams && rpcRes.isFailure && isRpcMissingError(rpcRes.exceptionOrNull())) {
+            compactMatchStateRpcSupported = false
+            val legacyPayload = JSONObject().apply {
+                put("p_match_id", matchId)
+                put("p_viewer_player_id", viewerPlayerId)
+            }.toString()
+            val legacyReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/get_match_state")
+                .post(legacyPayload.toRequestBody(jsonMediaType))
+                .build()
+            rpcRes = execute(legacyReq)
+        }
         if (rpcRes.isSuccess) {
             val decoded = runCatching {
                 SupabaseCodec.decodeMatchStateSnapshot(rpcRes.getOrThrow(), viewerPlayerId, viewerCallsign)
@@ -575,7 +595,13 @@ class SupabaseService(
         val isLobby = status == "LOBBY"
         val isFinished = status == "FINISHED" || status == "ABORTED"
 
-        val rawPlayers = fetchVisibleMatchPlayers(matchId, viewerPlayerId, isLobby, isFinished).getOrElse {
+        val rawPlayers = fetchVisibleMatchPlayers(
+            matchId = matchId,
+            viewerPlayerId = viewerPlayerId,
+            isLobby = isLobby,
+            isFinished = isFinished,
+            includeAvatars = includeAvatars
+        ).getOrElse {
             return Result.failure(it)
         }
         val safePlayers = SupabaseCodec.filterVisiblePlayersForViewer(
@@ -610,20 +636,92 @@ class SupabaseService(
         )
     }
 
+    suspend fun fetchActiveMatchTick(
+        matchId: String,
+        viewerPlayerId: String,
+        viewerCallsign: String
+    ): Result<RemoteActiveMatchTick> {
+        val useCompactParams = compactMatchStateRpcSupported
+        val compactPayload = JSONObject().apply {
+            put("p_match_id", matchId)
+            put("p_viewer_player_id", viewerPlayerId)
+            if (useCompactParams) {
+                put("p_include_avatars", false)
+                put("p_include_match_row", false)
+            }
+        }.toString()
+        val compactReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/get_match_state")
+            .post(compactPayload.toRequestBody(jsonMediaType))
+            .build()
+        var rpcRes = execute(compactReq)
+        if (useCompactParams && rpcRes.isFailure && isRpcMissingError(rpcRes.exceptionOrNull())) {
+            compactMatchStateRpcSupported = false
+            val legacyPayload = JSONObject().apply {
+                put("p_match_id", matchId)
+                put("p_viewer_player_id", viewerPlayerId)
+            }.toString()
+            val legacyReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/get_match_state")
+                .post(legacyPayload.toRequestBody(jsonMediaType))
+                .build()
+            rpcRes = execute(legacyReq)
+        }
+        if (rpcRes.isSuccess) {
+            val decoded = runCatching {
+                SupabaseCodec.decodeActiveMatchTick(rpcRes.getOrThrow(), viewerPlayerId, viewerCallsign)
+            }.getOrNull()
+            if (decoded != null) {
+                return Result.success(decoded)
+            }
+        }
+        return fetchMatchSnapshot(
+            matchId = matchId,
+            viewerPlayerId = viewerPlayerId,
+            viewerCallsign = viewerCallsign,
+            includeAvatars = false
+        ).map { snap ->
+            RemoteActiveMatchTick(
+                matchId = snap.matchId,
+                status = snap.status,
+                outcome = snap.outcome,
+                serverElapsedSec = snap.serverElapsedSec,
+                lastCapturedPlayerId = snap.lastCapturedPlayerId,
+                players = snap.players,
+                fullLobbySnapshot = if (snap.status == "LOBBY") snap else null
+            )
+        }
+    }
+
     suspend fun fetchVisibleMatchPlayers(
         matchId: String,
         viewerPlayerId: String,
         isLobby: Boolean = false,
-        isFinished: Boolean = false
+        isFinished: Boolean = false,
+        includeAvatars: Boolean = true
     ): Result<List<RemoteMatchPlayer>> {
+        val useCompactParams = !includeAvatars && compactMatchStateRpcSupported
         val payload = JSONObject().apply {
             put("p_match_id", matchId)
             put("p_viewer_player_id", viewerPlayerId)
+            if (useCompactParams) {
+                put("p_include_avatars", false)
+            }
         }.toString()
         val req = baseRequestBuilder("${credentials.restBaseUrl}/rpc/get_visible_match_players")
             .post(payload.toRequestBody(jsonMediaType))
             .build()
-        return execute(req).map { body ->
+        var res = execute(req)
+        if (useCompactParams && res.isFailure && isRpcMissingError(res.exceptionOrNull())) {
+            compactMatchStateRpcSupported = false
+            val legacyPayload = JSONObject().apply {
+                put("p_match_id", matchId)
+                put("p_viewer_player_id", viewerPlayerId)
+            }.toString()
+            val legacyReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/get_visible_match_players")
+                .post(legacyPayload.toRequestBody(jsonMediaType))
+                .build()
+            res = execute(legacyReq)
+        }
+        return res.map { body ->
             val decoded = SupabaseCodec.decodeRemoteMatchPlayers(body)
             SupabaseCodec.filterVisiblePlayersForViewer(
                 viewerPlayerId = viewerPlayerId,

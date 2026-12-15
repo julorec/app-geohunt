@@ -388,10 +388,12 @@ object SupabaseCodec {
         val status = obj.optString("status", matchRow.optString("status", "LOBBY"))
         val outcome = if (obj.isNull("outcome")) null else obj.optString("outcome", "").ifBlank { null }
         val serverElapsedSec = obj.optInt("server_elapsed_sec", 0).coerceAtLeast(0)
-        val lastCapturedPlayerId = if (matchRow.isNull("last_captured_player_id")) {
-            null
-        } else {
-            matchRow.optString("last_captured_player_id", "").ifBlank { null }
+        val lastCapturedPlayerId = when {
+            !obj.isNull("last_captured_player_id") ->
+                obj.optString("last_captured_player_id", "").ifBlank { null }
+            !matchRow.isNull("last_captured_player_id") ->
+                matchRow.optString("last_captured_player_id", "").ifBlank { null }
+            else -> null
         }
         val playersArr = obj.optJSONArray("players") ?: JSONArray()
         val rawPlayers = decodeRemoteMatchPlayers(playersArr.toString())
@@ -418,6 +420,68 @@ object SupabaseCodec {
             lastCapturedPlayerId = lastCapturedPlayerId,
             config = config,
             players = safePlayers
+        )
+    }
+
+    fun decodeActiveMatchTick(
+        json: String,
+        viewerPlayerId: String,
+        viewerCallsign: String
+    ): RemoteActiveMatchTick? {
+        val obj = runCatching { JSONObject(json) }.getOrNull() ?: return null
+        if (!obj.optBoolean("found", false)) return null
+        val matchRow = obj.optJSONObject("match_row")
+        val matchId = obj.optString("match_id", matchRow?.optString("id", "").orEmpty())
+        if (matchId.isBlank()) return null
+
+        val status = obj.optString("status", matchRow?.optString("status", "HUNTING") ?: "HUNTING")
+        val outcome = if (obj.isNull("outcome")) null else obj.optString("outcome", "").ifBlank { null }
+        val serverElapsedSec = obj.optInt("server_elapsed_sec", 0).coerceAtLeast(0)
+        val lastCapturedPlayerId = when {
+            !obj.isNull("last_captured_player_id") ->
+                obj.optString("last_captured_player_id", "").ifBlank { null }
+            matchRow != null && !matchRow.isNull("last_captured_player_id") ->
+                matchRow.optString("last_captured_player_id", "").ifBlank { null }
+            else -> null
+        }
+        val playersArr = obj.optJSONArray("players") ?: JSONArray()
+        val rawPlayers = decodeRemoteMatchPlayers(playersArr.toString())
+        val isLobby = status == "LOBBY"
+        val isFinished = status == "FINISHED" || status == "ABORTED"
+        val safePlayers = filterVisiblePlayersForViewer(
+            viewerPlayerId = viewerPlayerId,
+            players = rawPlayers,
+            isLobby = isLobby,
+            isFinished = isFinished
+        )
+        val fullLobbySnap = if (isLobby && matchRow != null) {
+            val config = decodeMatchConfigFromRow(
+                row = matchRow,
+                players = safePlayers,
+                localPlayerId = viewerPlayerId,
+                localCallsign = viewerCallsign
+            )
+            RemoteMatchSnapshot(
+                matchId = matchId,
+                sessionCode = config.sessionCode,
+                status = status,
+                outcome = outcome,
+                serverElapsedSec = serverElapsedSec,
+                lastCapturedPlayerId = lastCapturedPlayerId,
+                config = config,
+                players = safePlayers
+            )
+        } else {
+            null
+        }
+        return RemoteActiveMatchTick(
+            matchId = matchId,
+            status = status,
+            outcome = outcome,
+            serverElapsedSec = serverElapsedSec,
+            lastCapturedPlayerId = lastCapturedPlayerId,
+            players = safePlayers,
+            fullLobbySnapshot = fullLobbySnap
         )
     }
 

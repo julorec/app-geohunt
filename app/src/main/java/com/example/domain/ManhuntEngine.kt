@@ -681,9 +681,11 @@ class ManhuntEngine {
             )
         }
 
+        val mergedAvatarById = mergedAgents.associate { it.id to it.avatarData }
         val updatedPings = mutableListOf<PingMarker>()
         remotePlayers.forEach { rp ->
             val agentId = if (rp.id == localPlayerId) "human" else rp.id
+            val resolvedAvatar = rp.avatarData ?: mergedAvatarById[agentId]
             if (rp.role == PlayerRole.RUNNER && !rp.captured) {
                 val pingPos = rp.lastPingPosition
                 val pingSec = rp.lastPingAtSec
@@ -695,7 +697,7 @@ class ManhuntEngine {
                         position = pingPos,
                         emittedAtSecond = pingSec,
                         isOutOfZoneAlert = false,
-                        avatarData = rp.avatarData
+                        avatarData = resolvedAvatar
                     )
                 }
                 if (rp.outOfZone && state.phase != MatchPhase.PREPARATION) {
@@ -706,7 +708,7 @@ class ManhuntEngine {
                         position = rp.position,
                         emittedAtSecond = state.elapsedSeconds,
                         isOutOfZoneAlert = true,
-                        avatarData = rp.avatarData
+                        avatarData = resolvedAvatar
                     )
                 }
             }

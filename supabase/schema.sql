@@ -907,9 +907,11 @@ $$;
 -- - Expose le roster complet sans positions ni codes sur FINISHED / ABORTED.
 -- ============================================================================
 DROP FUNCTION IF EXISTS public.get_visible_match_players(UUID, TEXT);
+DROP FUNCTION IF EXISTS public.get_visible_match_players(UUID, TEXT, BOOLEAN);
 CREATE OR REPLACE FUNCTION public.get_visible_match_players(
     p_match_id UUID,
-    p_viewer_player_id TEXT
+    p_viewer_player_id TEXT,
+    p_include_avatars BOOLEAN DEFAULT TRUE
 )
 RETURNS TABLE (
     player_id TEXT,
@@ -961,7 +963,7 @@ BEGIN
     SELECT
         mp.player_id,
         mp.callsign,
-        mp.avatar_data,
+        CASE WHEN COALESCE(p_include_avatars, TRUE) THEN mp.avatar_data ELSE NULL::TEXT END AS avatar_data,
         mp.role,
         mp.is_human,
         mp.is_host,
@@ -1382,9 +1384,13 @@ $$;
 -- ============================================================================
 -- RPC Serveur 9 : Snapshot atomique + horloge serveur synchronisée
 -- ============================================================================
+DROP FUNCTION IF EXISTS public.get_match_state(UUID, TEXT);
+DROP FUNCTION IF EXISTS public.get_match_state(UUID, TEXT, BOOLEAN, BOOLEAN);
 CREATE OR REPLACE FUNCTION public.get_match_state(
     p_match_id UUID,
-    p_viewer_player_id TEXT
+    p_viewer_player_id TEXT,
+    p_include_avatars BOOLEAN DEFAULT TRUE,
+    p_include_match_row BOOLEAN DEFAULT TRUE
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -1396,6 +1402,7 @@ DECLARE
     v_elapsed INTEGER := 0;
     v_players JSONB;
     v_total_players INTEGER := 0;
+    v_send_match_row BOOLEAN;
 BEGIN
     PERFORM public.assert_actor_matches_auth(p_viewer_player_id);
 
@@ -1417,9 +1424,15 @@ BEGIN
         v_elapsed := GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW() - v_match.started_at)))::INTEGER);
     END IF;
 
+    v_send_match_row := COALESCE(p_include_match_row, TRUE) OR v_match.status = 'LOBBY';
+
     SELECT COALESCE(jsonb_agg(to_jsonb(p)), '[]'::jsonb)
     INTO v_players
-    FROM public.get_visible_match_players(p_match_id, p_viewer_player_id) AS p;
+    FROM public.get_visible_match_players(
+        p_match_id,
+        p_viewer_player_id,
+        COALESCE(p_include_avatars, TRUE)
+    ) AS p;
 
     RETURN jsonb_build_object(
         'found', true,
@@ -1427,8 +1440,9 @@ BEGIN
         'match_id', v_match.id,
         'status', v_match.status,
         'outcome', v_match.outcome,
+        'last_captured_player_id', v_match.last_captured_player_id,
         'server_elapsed_sec', v_elapsed,
-        'match_row', to_jsonb(v_match),
+        'match_row', CASE WHEN v_send_match_row THEN to_jsonb(v_match) ELSE NULL END,
         'players', v_players
     );
 END;

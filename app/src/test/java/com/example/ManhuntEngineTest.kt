@@ -843,6 +843,58 @@ class ManhuntEngineTest {
         val afterInvalid = engine.updateHumanPosition(state, GeoPoint(Double.NaN, Double.POSITIVE_INFINITY))
         assertEquals(state.humanAgent?.position, afterInvalid.humanAgent?.position)
     }
+
+    @Test
+    fun compactMergePreservesCachedAvatarsWhenServerOmitsAvatarData() {
+        val engine = ManhuntEngine()
+        val center = GeoPoint(48.8566, 2.3522)
+        val hostAvatar = "webp_host_avatar_b64"
+        val runnerAvatar = "webp_runner_avatar_b64"
+        val config = MatchConfig(
+            center = center,
+            playerRole = PlayerRole.HUNTER,
+            lobbyPlayers = listOf(
+                LobbyPlayer(id = "human", callsign = "Hôte", role = PlayerRole.HUNTER, isHuman = true, isHost = true, avatarData = hostAvatar),
+                LobbyPlayer(id = "runner-1", callsign = "Fuyard", role = PlayerRole.RUNNER, isHuman = true, isHost = false, avatarData = runnerAvatar)
+            ),
+            headStartSeconds = 0
+        )
+        val initial = engine.createInitialMatch(config, random = Random(4))
+
+        // Compact active-match server tick sends avatarData = null to save bandwidth
+        val merged = engine.mergeRemotePlayers(
+            state = initial,
+            localPlayerId = "host-uuid",
+            remotePlayers = listOf(
+                com.example.domain.RemoteAgentSync(
+                    id = "host-uuid",
+                    callsign = "Hôte",
+                    role = PlayerRole.HUNTER,
+                    position = center,
+                    bearingDeg = 10.0,
+                    captured = false,
+                    outOfZone = false,
+                    avatarData = null
+                ),
+                com.example.domain.RemoteAgentSync(
+                    id = "runner-1",
+                    callsign = "Fuyard",
+                    role = PlayerRole.RUNNER,
+                    position = GeoPoint(0.0, 0.0),
+                    bearingDeg = 0.0,
+                    captured = false,
+                    outOfZone = false,
+                    lastPingPosition = GeoPoint(48.8580, 2.3530),
+                    lastPingAtSec = 30,
+                    avatarData = null
+                )
+            )
+        )
+
+        assertEquals(hostAvatar, merged.humanAgent?.avatarData)
+        assertEquals(runnerAvatar, merged.agents.first { it.id == "runner-1" }.avatarData)
+        assertEquals(runnerAvatar, merged.pings.first().avatarData)
+    }
 }
 
 

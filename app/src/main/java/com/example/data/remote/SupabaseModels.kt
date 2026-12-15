@@ -53,6 +53,16 @@ data class RemoteMatchSnapshot(
     val players: List<RemoteMatchPlayer>
 )
 
+data class RemoteActiveMatchTick(
+    val matchId: String,
+    val status: String,
+    val outcome: String?,
+    val serverElapsedSec: Int = 0,
+    val lastCapturedPlayerId: String? = null,
+    val players: List<RemoteMatchPlayer>,
+    val fullLobbySnapshot: RemoteMatchSnapshot? = null
+)
+
 data class RemoteCaptureResult(
     val ok: Boolean,
     val error: String?,
