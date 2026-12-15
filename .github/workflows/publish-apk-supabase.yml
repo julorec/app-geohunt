@@ -213,10 +213,10 @@ jobs:
             CLEAN_REDIRECT="https://${OWNER_LOWER}.github.io/${REPO_NAME}/auth-callback/"
           fi
           echo "Auth confirmation redirect URL: ${CLEAN_REDIRECT}"
+          echo "AUTH_REDIRECT_URL=${CLEAN_REDIRECT}" >> "$GITHUB_ENV"
           cat <<EOF > .env
           SUPABASE_URL=${CLEAN_SUPABASE_URL}
           SUPABASE_ANON_KEY=${CLEAN_SUPABASE_ANON_KEY}
-          AUTH_REDIRECT_URL=${CLEAN_REDIRECT}
           EOF
 
       - name: Prepare fixed signing keystore
@@ -288,6 +288,7 @@ jobs:
             -PappVersionName="${VERSION_NAME}" \
             -PappAndroidVersionCode="${ANDROID_VERSION_CODE}" \
             -PappReleaseTimestampSec="${RELEASE_EPOCH_SEC}" \
+            -PauthRedirectUrl="${AUTH_REDIRECT_URL}" \
             --no-daemon
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
 

@@ -749,7 +749,15 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                     _authState.value = AuthState.Unauthenticated
                     _authInfoMessage.value = "Votre compte a été supprimé."
                 }.onFailure { err ->
-                    _authError.value = err.message ?: "Impossible de supprimer le compte."
+                    val raw = err.message.orEmpty()
+                    _authError.value = when {
+                        raw.contains("PGRST202", ignoreCase = true) ||
+                            raw.contains("delete_my_account", ignoreCase = true) ->
+                            "La fonction serveur delete_my_account n'est pas encore installée sur votre base Supabase. Exécutez supabase/schema.sql dans le SQL Editor de Supabase."
+                        raw.contains("401") || raw.contains("42501") ->
+                            "Session expirée. Reconnectez-vous puis réessayez."
+                        else -> "Impossible de supprimer le compte. Vérifiez votre connexion et réessayez."
+                    }
                 }
             } finally {
                 _authBusy.value = false

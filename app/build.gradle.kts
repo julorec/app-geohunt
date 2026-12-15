@@ -35,10 +35,18 @@ android {
       (project.findProperty("appAndroidVersionCode") as String?)?.trim()?.toIntOrNull()
         ?: ((effectiveReleaseTimestampSec - 1_700_000_000L).toInt().coerceAtLeast(1000))
 
+    val effectiveAuthRedirectUrl =
+      (project.findProperty("authRedirectUrl") as String?)
+        ?.trim()
+        ?.replace("\\", "\\\\")
+        ?.replace("\"", "\\\"")
+        .orEmpty()
+
     versionCode = androidManifestVersionCode
     versionName = effectiveAppVersionName
     buildConfigField("int", "APP_VERSION_CODE", effectiveAppVersionCode.toString())
     buildConfigField("long", "RELEASE_TIMESTAMP_SEC", "${effectiveReleaseTimestampSec}L")
+    buildConfigField("String", "AUTH_REDIRECT_URL", "\"$effectiveAuthRedirectUrl\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

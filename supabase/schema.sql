@@ -1524,7 +1524,7 @@ REVOKE ALL ON FUNCTION public.start_match_on_server FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.reopen_match_lobby FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.leave_active_match FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.get_match_state FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.delete_my_account FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.delete_my_account() FROM PUBLIC, anon;
 
 GRANT EXECUTE ON FUNCTION public.register_or_sync_player TO authenticated;
 GRANT EXECUTE ON FUNCTION public.record_match_result TO authenticated;
@@ -1546,7 +1546,7 @@ GRANT EXECUTE ON FUNCTION public.start_match_on_server TO authenticated;
 GRANT EXECUTE ON FUNCTION public.reopen_match_lobby TO authenticated;
 GRANT EXECUTE ON FUNCTION public.leave_active_match TO authenticated;
 GRANT EXECUTE ON FUNCTION public.get_match_state TO authenticated;
-GRANT EXECUTE ON FUNCTION public.delete_my_account TO authenticated;
+GRANT EXECUTE ON FUNCTION public.delete_my_account() TO authenticated;
 
 -- Bucket public Supabase Storage pour héberger les fichiers APK
 DO $$
@@ -1581,3 +1581,6 @@ BEGIN
         ALTER PUBLICATION supabase_realtime DROP TABLE public.match_players;
     END IF;
 END $$;
+
+-- Force PostgREST à recharger immédiatement le cache des fonctions RPC (dont delete_my_account)
+NOTIFY pgrst, 'reload schema';
