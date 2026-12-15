@@ -1455,9 +1455,16 @@ BEGIN
     FOR v_match_id IN
         SELECT match_id FROM public.match_players WHERE player_id = v_uid::text
     LOOP
-        PERFORM public.leave_active_match(v_match_id, v_uid::text);
+        BEGIN
+            PERFORM public.leave_active_match(v_match_id, v_uid::text);
+        EXCEPTION
+            WHEN OTHERS THEN
+                DELETE FROM public.match_players
+                WHERE match_id = v_match_id AND player_id = v_uid::text;
+        END;
     END LOOP;
 
+    DELETE FROM public.match_players WHERE player_id = v_uid::text;
     DELETE FROM public.matches WHERE host_player_id = v_uid;
     DELETE FROM public.players WHERE id = v_uid;
 
@@ -1503,50 +1510,69 @@ GRANT SELECT ON TABLE public.players TO authenticated;
 GRANT SELECT ON TABLE public.matches TO authenticated;
 GRANT SELECT ON TABLE public.app_releases TO anon, authenticated;
 
-REVOKE ALL ON FUNCTION public.assert_actor_matches_auth FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.register_or_sync_player FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.record_match_result FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.close_match_if_empty FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.cleanup_stale_matches FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.upsert_host_match FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.join_match_by_code FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.update_lobby_player_role FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.update_player_ready FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.remove_lobby_player FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.push_player_position FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.update_match_phase FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.finish_match_on_server FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.submit_capture_by_code FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.refresh_runner_pings FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.get_visible_match_players FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.leave_lobby_and_transfer_host FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.start_match_on_server FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.reopen_match_lobby FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.leave_active_match FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.get_match_state FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.delete_my_account() FROM PUBLIC, anon;
+-- Permissions RPC appliquées dynamiquement sur toutes les surcharges existantes (évite l'erreur 42725)
+DO $$
+DECLARE
+    v_fn RECORD;
+BEGIN
+    FOR v_fn IN
+        SELECT
+            n.nspname AS schema_name,
+            p.proname AS func_name,
+            pg_get_function_identity_arguments(p.oid) AS func_args
+        FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public'
+          AND p.proname = 'assert_actor_matches_auth'
+    LOOP
+        EXECUTE format(
+            'REVOKE ALL ON FUNCTION %I.%I(%s) FROM PUBLIC, anon, authenticated',
+            v_fn.schema_name, v_fn.func_name, v_fn.func_args
+        );
+    END LOOP;
 
-GRANT EXECUTE ON FUNCTION public.register_or_sync_player TO authenticated;
-GRANT EXECUTE ON FUNCTION public.record_match_result TO authenticated;
-GRANT EXECUTE ON FUNCTION public.close_match_if_empty TO authenticated;
-GRANT EXECUTE ON FUNCTION public.cleanup_stale_matches TO authenticated;
-GRANT EXECUTE ON FUNCTION public.upsert_host_match TO authenticated;
-GRANT EXECUTE ON FUNCTION public.join_match_by_code TO authenticated;
-GRANT EXECUTE ON FUNCTION public.update_lobby_player_role TO authenticated;
-GRANT EXECUTE ON FUNCTION public.update_player_ready TO authenticated;
-GRANT EXECUTE ON FUNCTION public.remove_lobby_player TO authenticated;
-GRANT EXECUTE ON FUNCTION public.push_player_position TO authenticated;
-GRANT EXECUTE ON FUNCTION public.update_match_phase TO authenticated;
-GRANT EXECUTE ON FUNCTION public.finish_match_on_server TO authenticated;
-GRANT EXECUTE ON FUNCTION public.submit_capture_by_code TO authenticated;
-GRANT EXECUTE ON FUNCTION public.refresh_runner_pings TO authenticated;
-GRANT EXECUTE ON FUNCTION public.get_visible_match_players TO authenticated;
-GRANT EXECUTE ON FUNCTION public.leave_lobby_and_transfer_host TO authenticated;
-GRANT EXECUTE ON FUNCTION public.start_match_on_server TO authenticated;
-GRANT EXECUTE ON FUNCTION public.reopen_match_lobby TO authenticated;
-GRANT EXECUTE ON FUNCTION public.leave_active_match TO authenticated;
-GRANT EXECUTE ON FUNCTION public.get_match_state TO authenticated;
-GRANT EXECUTE ON FUNCTION public.delete_my_account() TO authenticated;
+    FOR v_fn IN
+        SELECT
+            n.nspname AS schema_name,
+            p.proname AS func_name,
+            pg_get_function_identity_arguments(p.oid) AS func_args
+        FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public'
+          AND p.proname IN (
+              'register_or_sync_player',
+              'record_match_result',
+              'close_match_if_empty',
+              'cleanup_stale_matches',
+              'upsert_host_match',
+              'join_match_by_code',
+              'update_lobby_player_role',
+              'update_player_ready',
+              'remove_lobby_player',
+              'push_player_position',
+              'update_match_phase',
+              'finish_match_on_server',
+              'submit_capture_by_code',
+              'refresh_runner_pings',
+              'get_visible_match_players',
+              'leave_lobby_and_transfer_host',
+              'start_match_on_server',
+              'reopen_match_lobby',
+              'leave_active_match',
+              'get_match_state',
+              'delete_my_account'
+          )
+    LOOP
+        EXECUTE format(
+            'REVOKE ALL ON FUNCTION %I.%I(%s) FROM PUBLIC, anon',
+            v_fn.schema_name, v_fn.func_name, v_fn.func_args
+        );
+        EXECUTE format(
+            'GRANT EXECUTE ON FUNCTION %I.%I(%s) TO authenticated',
+            v_fn.schema_name, v_fn.func_name, v_fn.func_args
+        );
+    END LOOP;
+END $$;
 
 -- Bucket public Supabase Storage pour héberger les fichiers APK
 DO $$

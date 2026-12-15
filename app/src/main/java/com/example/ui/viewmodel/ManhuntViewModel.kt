@@ -750,12 +750,22 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                     _authInfoMessage.value = "Votre compte a été supprimé."
                 }.onFailure { err ->
                     val raw = err.message.orEmpty()
+                    val parsedMsg = runCatching {
+                        val jsonStart = raw.indexOf('{')
+                        if (jsonStart >= 0) {
+                            org.json.JSONObject(raw.substring(jsonStart)).optString("message", "")
+                        } else {
+                            ""
+                        }
+                    }.getOrDefault("")
                     _authError.value = when {
                         raw.contains("PGRST202", ignoreCase = true) ||
-                            raw.contains("delete_my_account", ignoreCase = true) ->
+                            raw.contains("Could not find the function", ignoreCase = true) ->
                             "La fonction serveur delete_my_account n'est pas encore installée sur votre base Supabase. Exécutez supabase/schema.sql dans le SQL Editor de Supabase."
-                        raw.contains("401") || raw.contains("42501") ->
-                            "Session expirée. Reconnectez-vous puis réessayez."
+                        raw.contains("HTTP 401") || raw.contains("42501") ->
+                            "Autorisation refusée ou session expirée. Reconnectez-vous puis réessayez."
+                        parsedMsg.isNotBlank() ->
+                            "Suppression impossible : $parsedMsg"
                         else -> "Impossible de supprimer le compte. Vérifiez votre connexion et réessayez."
                     }
                 }
