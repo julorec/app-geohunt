@@ -29,11 +29,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.GpsNotFixed
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -41,7 +45,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,9 +79,11 @@ import com.example.ui.theme.RunnerEmeraldContainer
 import com.example.ui.theme.SurfaceBorder
 import com.example.ui.theme.TacticalAmber
 import com.example.ui.theme.TacticalAmberContainer
+import com.example.ui.theme.TelemetryCyan
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
@@ -93,6 +103,7 @@ fun LobbyScreen(
     optionalUpdate: AppReleaseInfo? = null,
     onDownloadUpdate: (String) -> Unit = {},
     onDismissUpdateBanner: () -> Unit = {},
+    onShareAppClick: ((Boolean) -> Unit) -> Unit = { it(false) },
     modifier: Modifier = Modifier
 ) {
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -198,6 +209,12 @@ fun LobbyScreen(
                 userRank = userRank,
                 onClick = onOpenLeaderboard,
                 modifier = Modifier.testTag("home_stats_card")
+            )
+
+            // 7. Share App (copy APK download link)
+            ShareAppMenuCard(
+                onShareAppClick = onShareAppClick,
+                modifier = Modifier.testTag("lobby_share_app_button")
             )
         }
     }
@@ -695,5 +712,127 @@ private fun StatColumn(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+private enum class ShareCopyFeedback {
+    IDLE,
+    LOADING,
+    COPIED,
+    UNAVAILABLE
+}
+
+@Composable
+private fun ShareAppMenuCard(
+    onShareAppClick: ((Boolean) -> Unit) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var feedback by remember { mutableStateOf(ShareCopyFeedback.IDLE) }
+
+    LaunchedEffect(feedback) {
+        if (feedback == ShareCopyFeedback.COPIED || feedback == ShareCopyFeedback.UNAVAILABLE) {
+            delay(2_600L)
+            feedback = ShareCopyFeedback.IDLE
+        }
+    }
+
+    val shape = RoundedCornerShape(14.dp)
+    val borderColor = when (feedback) {
+        ShareCopyFeedback.COPIED -> RunnerEmerald.copy(alpha = 0.6f)
+        ShareCopyFeedback.UNAVAILABLE -> TacticalAmber.copy(alpha = 0.55f)
+        else -> SurfaceBorder
+    }
+    val iconTint = when (feedback) {
+        ShareCopyFeedback.COPIED -> RunnerEmerald
+        ShareCopyFeedback.UNAVAILABLE -> TacticalAmber
+        else -> TelemetryCyan
+    }
+
+    Surface(
+        color = RadarSlate,
+        shape = shape,
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
+            .border(1.dp, borderColor, shape)
+            .clip(shape)
+            .clickable(enabled = feedback != ShareCopyFeedback.LOADING) {
+                feedback = ShareCopyFeedback.LOADING
+                onShareAppClick { success ->
+                    feedback = if (success) ShareCopyFeedback.COPIED else ShareCopyFeedback.UNAVAILABLE
+                }
+            }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ElevatedSlate)
+                    .border(1.dp, SurfaceBorder, RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (feedback == ShareCopyFeedback.COPIED) Icons.Default.Check else Icons.Default.Share,
+                    contentDescription = stringResource(R.string.share_app_icon_desc),
+                    tint = iconTint,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = when (feedback) {
+                        ShareCopyFeedback.COPIED -> stringResource(R.string.share_app_copied_title)
+                        ShareCopyFeedback.LOADING -> stringResource(R.string.share_app_loading)
+                        else -> stringResource(R.string.share_app_title)
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = when (feedback) {
+                        ShareCopyFeedback.COPIED -> RunnerEmerald
+                        ShareCopyFeedback.UNAVAILABLE -> TacticalAmber
+                        else -> TextPrimary
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = when (feedback) {
+                        ShareCopyFeedback.COPIED -> stringResource(R.string.share_app_copied_subtitle)
+                        ShareCopyFeedback.UNAVAILABLE -> stringResource(R.string.share_app_unavailable)
+                        else -> stringResource(R.string.share_app_subtitle)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (feedback == ShareCopyFeedback.LOADING) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = TelemetryCyan
+                )
+            } else {
+                Icon(
+                    imageVector = if (feedback == ShareCopyFeedback.COPIED) Icons.Default.Check else Icons.Default.ContentCopy,
+                    contentDescription = null,
+                    tint = if (feedback == ShareCopyFeedback.COPIED) RunnerEmerald else TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
     }
 }

@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.Button
@@ -69,11 +70,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
+import com.example.R
 import com.example.data.auth.AuthSession
 import com.example.data.local.LeaderboardEntryEntity
 import com.example.data.local.PlayerPreferences
@@ -117,6 +120,7 @@ fun ProfileScreen(
     isCheckingUpdate: Boolean = false,
     onCheckForUpdate: () -> Unit = {},
     onDownloadUpdate: (String) -> Unit = {},
+    onShareAppClick: ((Boolean) -> Unit) -> Unit = { it(false) },
     authSession: AuthSession? = null,
     onOpenAccountManager: () -> Unit = {},
     onSignOut: () -> Unit = {},
@@ -125,6 +129,8 @@ fun ProfileScreen(
     var callsignDraft by remember { mutableStateOf(preferences.callsign) }
     var callsignSavedFeedback by remember { mutableStateOf(false) }
     var rulesExpanded by remember { mutableStateOf(false) }
+    // 0 = idle, 1 = loading, 2 = copied, 3 = unavailable
+    var shareCopyState by remember { mutableStateOf(0) }
 
     LaunchedEffect(preferences.callsign) {
         callsignDraft = preferences.callsign
@@ -133,6 +139,12 @@ fun ProfileScreen(
         if (callsignSavedFeedback) {
             delay(2_200L)
             callsignSavedFeedback = false
+        }
+    }
+    LaunchedEffect(shareCopyState) {
+        if (shareCopyState == 2 || shareCopyState == 3) {
+            delay(2_600L)
+            shareCopyState = 0
         }
     }
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -834,6 +846,59 @@ fun ProfileScreen(
                                     Text("Mettre à jour", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                 }
                             }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                shareCopyState = 1
+                                onShareAppClick { success ->
+                                    shareCopyState = if (success) 2 else 3
+                                }
+                            },
+                            enabled = shareCopyState != 1,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("profile_share_app_button")
+                        ) {
+                            when (shareCopyState) {
+                                1 -> CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = TelemetryCyan
+                                )
+                                2 -> Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = RunnerEmerald,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                else -> Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = stringResource(R.string.share_app_icon_desc),
+                                    tint = if (shareCopyState == 3) TacticalAmber else TelemetryCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = when (shareCopyState) {
+                                    1 -> stringResource(R.string.share_app_loading)
+                                    2 -> stringResource(R.string.share_app_copied_title)
+                                    3 -> stringResource(R.string.share_app_unavailable)
+                                    else -> stringResource(R.string.share_app_profile_button)
+                                },
+                                color = when (shareCopyState) {
+                                    2 -> RunnerEmerald
+                                    3 -> TacticalAmber
+                                    else -> TextPrimary
+                                },
+                                fontWeight = if (shareCopyState == 2) FontWeight.Bold else FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

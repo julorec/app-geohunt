@@ -1,6 +1,9 @@
 package com.example
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
@@ -213,6 +216,22 @@ fun ManhuntApp(
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(intent)
+            }
+        }
+    }
+
+    val copyAppDownloadLink: ((Boolean) -> Unit) -> Unit = { onResult ->
+        viewModel.resolveAppDownloadUrl { url ->
+            if (!url.isNullOrBlank() && url.startsWith("https://", ignoreCase = true)) {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                if (clipboard != null) {
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Lien Manhunt GPS", url))
+                    onResult(true)
+                } else {
+                    onResult(false)
+                }
+            } else {
+                onResult(false)
             }
         }
     }
@@ -479,7 +498,8 @@ fun ManhuntApp(
                                     ?.info
                                     ?.takeUnless { updateBannerDismissed },
                                 onDownloadUpdate = openDownloadUrl,
-                                onDismissUpdateBanner = viewModel::dismissOptionalUpdateBanner
+                                onDismissUpdateBanner = viewModel::dismissOptionalUpdateBanner,
+                                onShareAppClick = copyAppDownloadLink
                             )
                         }
                         composable(ROUTE_JOIN) {
@@ -563,6 +583,7 @@ fun ManhuntApp(
                                 isCheckingUpdate = isCheckingUpdate,
                                 onCheckForUpdate = viewModel::checkForAppUpdate,
                                 onDownloadUpdate = openDownloadUrl,
+                                onShareAppClick = copyAppDownloadLink,
                                 authSession = authenticatedSession,
                                 onOpenAccountManager = {
                                     viewModel.clearAuthFeedback()

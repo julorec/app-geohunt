@@ -19,6 +19,7 @@ import com.example.data.local.ManhuntRepository
 import com.example.data.local.MatchHistoryEntity
 import com.example.data.local.PlayerPreferences
 import com.example.data.local.PreferencesRepository
+import com.example.data.remote.AppReleaseInfo
 import com.example.data.remote.AppUpdateStatus
 import com.example.data.remote.OverpassZoneGenerator
 import com.example.data.remote.RealtimeMatchEvent
@@ -192,6 +193,9 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
 
     private val _appUpdateStatus = MutableStateFlow<AppUpdateStatus>(AppUpdateStatus.UpToDate)
     val appUpdateStatus: StateFlow<AppUpdateStatus> = _appUpdateStatus.asStateFlow()
+
+    private val _latestAppRelease = MutableStateFlow<AppReleaseInfo?>(null)
+    val latestAppRelease: StateFlow<AppReleaseInfo?> = _latestAppRelease.asStateFlow()
 
     private val _isCheckingUpdate = MutableStateFlow(false)
     val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
@@ -819,11 +823,42 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         _updateBannerDismissed.value = true
     }
 
+    fun resolveAppDownloadUrl(onResult: (String?) -> Unit) {
+        val cached = _latestAppRelease.value?.downloadUrl?.trim().orEmpty()
+        if (cached.startsWith("https://", ignoreCase = true)) {
+            onResult(cached)
+            return
+        }
+        if (!supabaseService.isConfigured) {
+            onResult(null)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val release = supabaseService.fetchLatestAppRelease().getOrNull()
+            if (release != null) {
+                _latestAppRelease.value = release
+                _appUpdateStatus.value = SupabaseCodec.evaluateAppUpdateStatus(
+                    currentVersionCode = BuildConfig.APP_VERSION_CODE,
+                    release = release,
+                    currentReleaseTimestampSec = BuildConfig.RELEASE_TIMESTAMP_SEC
+                )
+            }
+            val url = release?.downloadUrl?.trim()
+                ?.takeIf { it.startsWith("https://", ignoreCase = true) }
+            withContext(Dispatchers.Main) {
+                onResult(url)
+            }
+        }
+    }
+
     private suspend fun checkForAppUpdateInternal() {
         if (!supabaseService.isConfigured) return
         _isCheckingUpdate.value = true
         try {
             val release = supabaseService.fetchLatestAppRelease().getOrNull()
+            if (release != null) {
+                _latestAppRelease.value = release
+            }
             _appUpdateStatus.value = SupabaseCodec.evaluateAppUpdateStatus(
                 currentVersionCode = BuildConfig.APP_VERSION_CODE,
                 release = release,

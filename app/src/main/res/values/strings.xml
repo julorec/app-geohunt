@@ -37,4 +37,12 @@
     <string name="map_theme_day">Jour</string>
     <string name="map_theme_night">Nuit</string>
     <string name="map_theme_toggle_desc">Changer le thème jour ou nuit de la carte</string>
+    <string name="share_app_title">Partager l\'app</string>
+    <string name="share_app_subtitle">Copier le lien de téléchargement</string>
+    <string name="share_app_copied_title">Lien copié !</string>
+    <string name="share_app_copied_subtitle">Lien de téléchargement prêt à être envoyé</string>
+    <string name="share_app_loading">Récupération du lien…</string>
+    <string name="share_app_unavailable">Lien indisponible (vérifiez la connexion)</string>
+    <string name="share_app_profile_button">Partager l\'app (copier le lien)</string>
+    <string name="share_app_icon_desc">Copier le lien de téléchargement de l\'application</string>
 </resources>
