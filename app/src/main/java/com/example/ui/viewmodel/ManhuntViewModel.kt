@@ -697,6 +697,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                         } else {
                             "Email de confirmation envoyé à $normalized. Cliquez sur le lien reçu pour finaliser la sauvegarde de votre compte."
                         }
+                        refreshAdminStatusInternal()
                     }
                     .onFailure { err ->
                         _authError.value = err.message ?: "Impossible d'associer cette adresse email."
@@ -728,6 +729,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                     currentAuthSession = updated
                     authSessionStore.saveSession(updated)
                     _authState.value = AuthState.Authenticated(updated)
+                    refreshAdminStatusInternal()
                     if (updated.hasLinkedEmail && updated.emailConfirmed) {
                         _authInfoMessage.value = "Compte vérifié et sauvegardé (${updated.email})."
                     } else if (!updated.pendingEmail.isNullOrBlank()) {
@@ -924,6 +926,12 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     fun clearAdminFeedback() {
         _adminError.value = null
         _adminInfoMessage.value = null
+    }
+
+    fun refreshAdminStatus() {
+        viewModelScope.launch(Dispatchers.IO) {
+            refreshAdminStatusInternal()
+        }
     }
 
     private suspend fun refreshAdminStatusInternal() {

@@ -576,6 +576,9 @@ fun ManhuntApp(
                             )
                         }
                         composable(ROUTE_PROFILE) {
+                            LaunchedEffect(authenticatedSession.userId, authenticatedSession.email) {
+                                viewModel.refreshAdminStatus()
+                            }
                             ProfileScreen(
                                 preferences = preferences,
                                 userLeaderboardEntry = userEntry,
