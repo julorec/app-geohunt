@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -56,6 +57,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.domain.ExtractionPlacementMode
+import com.example.domain.ExtractionSolver
 import com.example.domain.GameMode
 import com.example.domain.GeoPoint
 import com.example.domain.GeoUtils
@@ -76,7 +79,10 @@ import com.example.ui.theme.RunnerEmeraldContainer
 import com.example.ui.theme.StormViolet
 import com.example.ui.theme.StormVioletContainer
 import com.example.ui.theme.SurfaceBorder
+import com.example.ui.theme.TacticalAmber
+import com.example.ui.theme.TacticalAmberContainer
 import com.example.ui.theme.TelemetryCyan
+import com.example.ui.theme.TelemetryCyanContainer
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
@@ -233,6 +239,8 @@ internal fun FullScreenPlayBoundaryEditor(
     liveGps: GpsReading?,
     tileManager: OsmTileManager,
     osmTilesEnabled: Boolean,
+    isGeneratingExtractionZones: Boolean = false,
+    extractionZoneGenStatus: String? = null,
     onModeSelected: (PlayBoundaryMode) -> Unit,
     onCenterSelected: (GeoPoint) -> Unit,
     onRadiusChanged: (Double) -> Unit,
@@ -240,9 +248,37 @@ internal fun FullScreenPlayBoundaryEditor(
     onUndoPolygonVertex: () -> Unit,
     onClearPolygon: () -> Unit,
     onApplySavedZone: (SavedPlayZone) -> Unit,
+    onExtractionZoneRadiusChanged: (Double) -> Unit = {},
+    onExtractionPlacementModeChanged: (ExtractionPlacementMode) -> Unit = {},
+    onAddManualExtractionZone: (GeoPoint) -> Unit = {},
+    onUndoManualExtractionZone: () -> Unit = {},
+    onClearManualExtractionZones: () -> Unit = {},
+    onGenerateRandomizedExtractionZones: () -> Unit = {},
     onDone: () -> Unit
 ) {
     BackHandler(onBack = onDone)
+
+    val isStormMode = config.gameMode == GameMode.STORM
+    val isExtractionMode = config.gameMode == GameMode.EXTRACTION
+    val isGrandHuntMode = config.gameMode == GameMode.GRAND_HUNT
+
+    val displayedExtractionZones = remember(
+        isExtractionMode,
+        config.extractionPlacementMode,
+        config.extractionZones,
+        config.extractionPhaseCount,
+        config.extractionInterZoneDistanceMeters,
+        config.center,
+        config.modeSeed
+    ) {
+        if (!isExtractionMode) {
+            emptyList()
+        } else if (config.extractionPlacementMode == ExtractionPlacementMode.MANUAL) {
+            config.extractionZones
+        } else {
+            ExtractionSolver.resolveZones(config)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -272,14 +308,14 @@ internal fun FullScreenPlayBoundaryEditor(
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Fermer", tint = TextPrimary)
                         }
                         Text(
-                            text = "Zone de jeu",
+                            text = if (isExtractionMode) "Zones d'extraction" else "Zone de jeu",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary
                         )
                     }
 
-                    if (liveGps != null && config.boundaryMode != PlayBoundaryMode.NONE) {
+                    if (liveGps != null && (isExtractionMode || config.boundaryMode != PlayBoundaryMode.NONE)) {
                         OutlinedButton(
                             onClick = { onCenterSelected(liveGps.point) },
                             shape = RoundedCornerShape(12.dp),
@@ -293,65 +329,106 @@ internal fun FullScreenPlayBoundaryEditor(
                     }
                 }
 
-                val isStormMode = config.gameMode == GameMode.STORM
-                val availableBoundaryModes = remember(isStormMode) {
-                    if (isStormMode) listOf(PlayBoundaryMode.CIRCLE) else PlayBoundaryMode.entries
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    availableBoundaryModes.forEach { mode ->
-                        FilterChip(
-                            selected = config.boundaryMode == mode,
-                            onClick = { onModeSelected(mode) },
-                            label = {
-                                Text(
-                                    text = if (isStormMode) "Rond (Tempête)" else mode.labelFr,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = if (isStormMode) StormVioletContainer else RunnerEmeraldContainer,
-                                selectedLabelColor = if (isStormMode) StormViolet else RunnerEmerald
-                            ),
-                            modifier = Modifier.testTag("boundary_mode_${mode.name.lowercase()}")
-                        )
-                    }
-                    if (isStormMode) {
-                        Text(
-                            text = "Zone circulaire obligatoire · rayon réglable",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                val filteredSavedZones = remember(savedPlayZones, isStormMode) {
-                    if (isStormMode) {
-                        savedPlayZones.filter { it.boundaryMode == PlayBoundaryMode.CIRCLE }
-                    } else {
-                        savedPlayZones
-                    }
-                }
-                if (filteredSavedZones.isNotEmpty() && config.boundaryMode != PlayBoundaryMode.NONE) {
-                    LazyRow(
+                if (isExtractionMode) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp)
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        items(filteredSavedZones, key = { it.id }) { zone ->
+                        ExtractionPlacementMode.entries.forEach { placement ->
                             FilterChip(
-                                selected = config.arenaName == zone.name,
-                                onClick = { onApplySavedZone(zone) },
-                                label = { Text(zone.name, maxLines = 1, softWrap = false) }
+                                selected = config.extractionPlacementMode == placement,
+                                onClick = { onExtractionPlacementModeChanged(placement) },
+                                label = {
+                                    Text(
+                                        text = if (placement == ExtractionPlacementMode.MANUAL) {
+                                            "Manuel (${config.extractionZones.size}/${config.extractionPhaseCount})"
+                                        } else {
+                                            "Randomisé (OSM)"
+                                        },
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = TelemetryCyanContainer,
+                                    selectedLabelColor = TelemetryCyan
+                                ),
+                                modifier = Modifier.testTag("editor_extraction_${placement.name.lowercase()}")
                             )
+                        }
+                    }
+                } else {
+                    val availableBoundaryModes = remember(isStormMode) {
+                        if (isStormMode) listOf(PlayBoundaryMode.CIRCLE) else PlayBoundaryMode.entries
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        availableBoundaryModes.forEach { mode ->
+                            FilterChip(
+                                selected = config.boundaryMode == mode,
+                                onClick = { onModeSelected(mode) },
+                                label = {
+                                    Text(
+                                        text = if (isStormMode) "Rond (Tempête)" else mode.labelFr,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = when {
+                                        isStormMode -> StormVioletContainer
+                                        isGrandHuntMode -> TacticalAmberContainer
+                                        else -> RunnerEmeraldContainer
+                                    },
+                                    selectedLabelColor = when {
+                                        isStormMode -> StormViolet
+                                        isGrandHuntMode -> TacticalAmber
+                                        else -> RunnerEmerald
+                                    }
+                                ),
+                                modifier = Modifier.testTag("boundary_mode_${mode.name.lowercase()}")
+                            )
+                        }
+                        if (isStormMode) {
+                            Text(
+                                text = "Zone circulaire obligatoire · rayon réglable",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    val filteredSavedZones = remember(savedPlayZones, isStormMode) {
+                        if (isStormMode) {
+                            savedPlayZones.filter { it.boundaryMode == PlayBoundaryMode.CIRCLE }
+                        } else {
+                            savedPlayZones
+                        }
+                    }
+                    if (filteredSavedZones.isNotEmpty() && config.boundaryMode != PlayBoundaryMode.NONE) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp)
+                        ) {
+                            items(filteredSavedZones, key = { it.id }) { zone ->
+                                FilterChip(
+                                    selected = config.arenaName == zone.name,
+                                    onClick = { onApplySavedZone(zone) },
+                                    label = { Text(zone.name, maxLines = 1, softWrap = false) }
+                                )
+                            }
                         }
                     }
                 }
@@ -366,15 +443,27 @@ internal fun FullScreenPlayBoundaryEditor(
             PlayBoundaryEditorMap(
                 boundaryMode = config.boundaryMode,
                 center = config.center,
-                radiusMeters = config.initialRadiusMeters,
+                radiusMeters = if (isExtractionMode) config.extractionZoneRadiusMeters else config.initialRadiusMeters,
                 polygonVertices = config.boundaryPolygon,
                 tileManager = tileManager,
                 osmTilesEnabled = osmTilesEnabled,
+                isExtractionMode = isExtractionMode,
+                extractionZones = displayedExtractionZones,
+                extractionZoneRadiusMeters = config.extractionZoneRadiusMeters,
                 onMapTap = { pt ->
-                    if (config.boundaryMode == PlayBoundaryMode.CIRCLE) {
-                        onCenterSelected(pt)
-                    } else if (config.boundaryMode == PlayBoundaryMode.POLYGON) {
-                        onAddPolygonVertex(pt)
+                    when {
+                        isExtractionMode && config.extractionPlacementMode == ExtractionPlacementMode.MANUAL -> {
+                            onAddManualExtractionZone(pt)
+                        }
+                        isExtractionMode -> {
+                            onCenterSelected(pt)
+                        }
+                        config.boundaryMode == PlayBoundaryMode.CIRCLE -> {
+                            onCenterSelected(pt)
+                        }
+                        config.boundaryMode == PlayBoundaryMode.POLYGON -> {
+                            onAddPolygonVertex(pt)
+                        }
                     }
                 },
                 modifier = Modifier.fillMaxSize()
@@ -388,15 +477,26 @@ internal fun FullScreenPlayBoundaryEditor(
                     .padding(horizontal = 14.dp, vertical = 10.dp)
                     .border(1.dp, SurfaceBorder, RoundedCornerShape(12.dp))
             ) {
-                val hint = when (config.boundaryMode) {
-                    PlayBoundaryMode.NONE -> "Mode libre : aucune zone définie sur la carte."
-                    PlayBoundaryMode.CIRCLE -> "Tapez sur la carte pour placer le centre du rond."
-                    PlayBoundaryMode.POLYGON -> "Tapez pour ajouter les sommets (${config.boundaryPolygon.size}/3 min)."
+                val hint = when {
+                    isExtractionMode && config.extractionPlacementMode == ExtractionPlacementMode.MANUAL -> {
+                        if (config.extractionZones.size >= config.extractionPhaseCount) {
+                            "${config.extractionZones.size}/${config.extractionPhaseCount} zones placées (dernière = extraction finale)."
+                        } else {
+                            "Tapez pour placer la zone ${config.extractionZones.size + 1}/${config.extractionPhaseCount} (même taille)."
+                        }
+                    }
+                    isExtractionMode -> {
+                        extractionZoneGenStatus
+                            ?: "Tapez pour déplacer le point de départ, puis générez les zones accessibles (OSM)."
+                    }
+                    config.boundaryMode == PlayBoundaryMode.NONE -> "Mode libre : aucune zone définie sur la carte."
+                    config.boundaryMode == PlayBoundaryMode.CIRCLE -> "Tapez sur la carte pour placer le centre du rond."
+                    else -> "Tapez pour ajouter les sommets (${config.boundaryPolygon.size}/3 min)."
                 }
                 Text(
                     text = hint,
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (config.boundaryMode == PlayBoundaryMode.NONE) TextSecondary else TelemetryCyan,
+                    color = if (!isExtractionMode && config.boundaryMode == PlayBoundaryMode.NONE) TextSecondary else TelemetryCyan,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                 )
@@ -415,19 +515,121 @@ internal fun FullScreenPlayBoundaryEditor(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (config.boundaryMode == PlayBoundaryMode.CIRCLE) {
-                    val radiusStops = MatchLimits.ZONE_RADIUS_STOPS_METERS
-                    val stopIdx = MatchLimits.nearestDoubleStopIndex(radiusStops, config.initialRadiusMeters)
+                if (isExtractionMode) {
+                    val radiusStops = MatchLimits.EXTRACTION_ZONE_RADIUS_STOPS_METERS
+                    val stopIdx = MatchLimits.nearestDoubleStopIndex(radiusStops, config.extractionZoneRadiusMeters)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Rayon de la zone (max 20 km)", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                        Text(
+                            text = "Rayon uniforme (toutes zones + finale)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                        Text(
+                            text = GeoUtils.formatDistance(radiusStops[stopIdx]),
+                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily),
+                            color = TelemetryCyan,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Slider(
+                        value = stopIdx.toFloat(),
+                        onValueChange = { rawIdx ->
+                            val idx = rawIdx.roundToInt().coerceIn(0, radiusStops.lastIndex)
+                            onExtractionZoneRadiusChanged(radiusStops[idx])
+                        },
+                        valueRange = 0f..radiusStops.lastIndex.toFloat(),
+                        steps = (radiusStops.size - 2).coerceAtLeast(0),
+                        colors = SliderDefaults.colors(
+                            thumbColor = TelemetryCyan,
+                            activeTrackColor = TelemetryCyan
+                        ),
+                        modifier = Modifier.testTag("extraction_radius_editor_slider")
+                    )
+
+                    if (config.extractionPlacementMode == ExtractionPlacementMode.MANUAL) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onUndoManualExtractionZone,
+                                enabled = config.extractionZones.isNotEmpty(),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Annuler zone", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = onClearManualExtractionZones,
+                                enabled = config.extractionZones.isNotEmpty(),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Tout effacer", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onGenerateRandomizedExtractionZones,
+                            enabled = !isGeneratingExtractionZones,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("editor_extraction_generate_osm_button")
+                        ) {
+                            if (isGeneratingExtractionZones) {
+                                CircularProgressIndicator(
+                                    color = TelemetryCyan,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Recherche d'espaces libres (OSM)...", color = TelemetryCyan, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            } else {
+                                Icon(Icons.Default.Explore, contentDescription = null, tint = TelemetryCyan, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Générer zones accessibles (OSM)", color = TelemetryCyan, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                } else if (config.boundaryMode == PlayBoundaryMode.CIRCLE) {
+                    val radiusStops = if (isGrandHuntMode) {
+                        MatchLimits.GRAND_HUNT_ZONE_RADIUS_STOPS_METERS
+                    } else {
+                        MatchLimits.ZONE_RADIUS_STOPS_METERS
+                    }
+                    val stopIdx = MatchLimits.nearestDoubleStopIndex(radiusStops, config.initialRadiusMeters)
+                    val sliderAccent = if (isGrandHuntMode) TacticalAmber else RunnerEmerald
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isGrandHuntMode) "Rayon de la zone (max 50 km)" else "Rayon de la zone (max 20 km)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
                         Text(
                             text = GeoUtils.formatDistance(config.initialRadiusMeters),
                             style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily),
-                            color = RunnerEmerald,
+                            color = sliderAccent,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -440,8 +642,8 @@ internal fun FullScreenPlayBoundaryEditor(
                         valueRange = 0f..radiusStops.lastIndex.toFloat(),
                         steps = (radiusStops.size - 2).coerceAtLeast(0),
                         colors = SliderDefaults.colors(
-                            thumbColor = RunnerEmerald,
-                            activeTrackColor = RunnerEmerald
+                            thumbColor = sliderAccent,
+                            activeTrackColor = sliderAccent
                         ),
                         modifier = Modifier.testTag("custom_circle_radius_slider")
                     )
@@ -481,7 +683,10 @@ internal fun FullScreenPlayBoundaryEditor(
 
                 Button(
                     onClick = onDone,
-                    colors = ButtonDefaults.buttonColors(containerColor = RunnerEmerald, contentColor = ObsidianBg),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isExtractionMode) TelemetryCyan else RunnerEmerald,
+                        contentColor = ObsidianBg
+                    ),
                     shape = RoundedCornerShape(16.dp),
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
                     modifier = Modifier
@@ -490,7 +695,7 @@ internal fun FullScreenPlayBoundaryEditor(
                         .testTag("confirm_boundary_button")
                 ) {
                     Text(
-                        text = "Valider la limite",
+                        text = if (isExtractionMode) "Valider les zones" else "Valider la limite",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,

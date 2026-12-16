@@ -20,14 +20,21 @@ import com.example.data.local.MatchHistoryEntity
 import com.example.data.local.PlayerPreferences
 import com.example.data.local.PreferencesRepository
 import com.example.data.remote.AppUpdateStatus
+import com.example.data.remote.OverpassZoneGenerator
 import com.example.data.remote.RealtimeMatchEvent
 import com.example.data.remote.RemoteMatchSnapshot
 import com.example.data.remote.ServerSyncState
 import com.example.data.remote.SupabaseCodec
 import com.example.data.remote.SupabaseRealtimeSocket
 import com.example.data.remote.SupabaseService
+import com.example.domain.ExtractionPenaltyMode
+import com.example.domain.ExtractionPlacementMode
+import com.example.domain.ExtractionSolver
+import com.example.domain.ExtractionSubPhase
+import com.example.domain.GameMode
 import com.example.domain.GeoPoint
 import com.example.domain.GeoUtils
+import com.example.domain.GrandHuntEcoTier
 import com.example.domain.LiveMatchState
 import com.example.domain.LobbyPlayer
 import com.example.domain.ManhuntEngine
@@ -96,6 +103,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     private val compassTracker = CompassTracker(application)
     private val hapticManager = HapticManager(application)
     private val alertNotifier = MatchAlertNotifier(application)
+    private val overpassZoneGenerator = OverpassZoneGenerator()
     val tileManager = OsmTileManager()
 
     private val engine = ManhuntEngine()
@@ -105,6 +113,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     private var hostLobbyDebounceJob: Job? = null
     private var remoteMatchSyncJob: Job? = null
     private var realtimeEventJob: Job? = null
+    private var extractionZoneGenJob: Job? = null
     @Volatile
     private var realtimeSocket: SupabaseRealtimeSocket? = null
 
@@ -127,6 +136,12 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     private var isAppInForeground = true
     @Volatile
     private var isGpsHighAccuracyActive = false
+    @Volatile
+    private var activeGpsIntervalMs: Long = 0L
+    @Volatile
+    private var lastExtractionPenaltyPhaseSent: Int = -1
+    @Volatile
+    private var extractionCompleteSent: Boolean = false
 
     // Bandwidth optimization caches & single-flight guards
     private val cachedAvatarsByPlayerId = ConcurrentHashMap<String, String>()
@@ -198,6 +213,12 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
 
     private val _lobbyConfig = MutableStateFlow(MatchConfig())
     val lobbyConfig: StateFlow<MatchConfig> = _lobbyConfig.asStateFlow()
+
+    private val _isGeneratingExtractionZones = MutableStateFlow(false)
+    val isGeneratingExtractionZones: StateFlow<Boolean> = _isGeneratingExtractionZones.asStateFlow()
+
+    private val _extractionZoneGenStatus = MutableStateFlow<String?>(null)
+    val extractionZoneGenStatus: StateFlow<String?> = _extractionZoneGenStatus.asStateFlow()
 
     private val _liveMatch = MutableStateFlow<LiveMatchState?>(null)
     val liveMatch: StateFlow<LiveMatchState?> = _liveMatch.asStateFlow()
@@ -900,14 +921,30 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun startGpsUpdates(highAccuracy: Boolean = _liveMatch.value != null) {
-        if (gpsJob?.isActive == true && isGpsHighAccuracyActive == highAccuracy) return
+    private fun desiredGpsProfile(state: LiveMatchState?): Pair<Boolean, Long> {
+        if (state == null || state.phase == MatchPhase.FINISHED) return false to 5_000L
+        if (state.config.gameMode == GameMode.GRAND_HUNT) {
+            val tier = state.grandHuntState?.ecoBatteryTier ?: GrandHuntEcoTier.CRUISE
+            return tier.highAccuracyGps to tier.gpsIntervalMs
+        }
+        return true to 1_500L
+    }
+
+    private fun startGpsUpdates(
+        highAccuracy: Boolean = desiredGpsProfile(_liveMatch.value).first,
+        intervalMsOverride: Long? = null
+    ) {
+        val targetIntervalMs = intervalMsOverride ?: if (highAccuracy) 1_500L else 5_000L
+        if (gpsJob?.isActive == true &&
+            isGpsHighAccuracyActive == highAccuracy &&
+            activeGpsIntervalMs == targetIntervalMs
+        ) return
         gpsJob?.cancel()
         isGpsHighAccuracyActive = highAccuracy
-        val intervalMs = if (highAccuracy) 1500L else 5000L
+        activeGpsIntervalMs = targetIntervalMs
         gpsJob = viewModelScope.launch {
             locationTracker.observeLocationUpdates(
-                intervalMs = intervalMs,
+                intervalMs = targetIntervalMs,
                 highAccuracy = highAccuracy
             ).collectLatest { reading ->
                 _liveGps.value = reading
@@ -940,16 +977,25 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                 if (remoteMatchId != null &&
                     supabaseService.isConfigured &&
                     human != null &&
-                    !human.captured
+                    !human.captured &&
+                    !human.extracted
                 ) {
                     val elapsedMs = now - lastGpsPushEpochMs
                     val movedMeters = lastPushedPoint?.let { GeoUtils.distanceMeters(it, human.position) } ?: Double.MAX_VALUE
                     val currentOutOfZone = human.role == PlayerRole.RUNNER && human.outOfZone
                     val outOfZoneChanged = currentOutOfZone != lastPushedOutOfZone
+                    val ecoTier = if (updated.config.gameMode == GameMode.GRAND_HUNT) {
+                        updated.grandHuntState?.ecoBatteryTier ?: GrandHuntEcoTier.CRUISE
+                    } else {
+                        null
+                    }
+                    val minMove = ecoTier?.minGpsMoveMeters ?: 3.5
+                    val movingMs = ecoTier?.gpsPushMovingMs ?: 3_000L
+                    val heartbeatMs = ecoTier?.gpsPushHeartbeatMs ?: 12_000L
                     val shouldPush = when {
                         outOfZoneChanged && elapsedMs >= 1_200L -> true
-                        (movedMeters >= 3.5 || currentOutOfZone) && elapsedMs >= 3_000L -> true
-                        elapsedMs >= 12_000L -> true
+                        (movedMeters >= minMove || currentOutOfZone) && elapsedMs >= movingMs -> true
+                        elapsedMs >= heartbeatMs -> true
                         else -> false
                     }
                     if (shouldPush) {
@@ -1156,14 +1202,28 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateLobbyDuration(minutes: Int) {
-        val clamped = minutes.coerceIn(MatchLimits.MIN_DURATION_MINUTES, MatchLimits.MAX_DURATION_MINUTES)
-        _lobbyConfig.update { it.copy(durationSeconds = clamped * 60) }
+        _lobbyConfig.update { current ->
+            val clamped = if (current.gameMode == GameMode.GRAND_HUNT) {
+                minutes.coerceIn(MatchLimits.MIN_GRAND_HUNT_DURATION_MINUTES, MatchLimits.MAX_GRAND_HUNT_DURATION_MINUTES)
+            } else {
+                minutes.coerceIn(MatchLimits.MIN_DURATION_MINUTES, MatchLimits.MAX_DURATION_MINUTES)
+            }
+            current.copy(durationSeconds = clamped * 60)
+        }
         scheduleHostLobbySync()
     }
 
     fun updateLobbyPingInterval(seconds: Int) {
         val clamped = seconds.coerceIn(MatchLimits.MIN_PING_INTERVAL_SECONDS, MatchLimits.MAX_PING_INTERVAL_SECONDS)
-        _lobbyConfig.update { it.copy(pingIntervalSeconds = clamped) }
+        _lobbyConfig.update { current ->
+            val updated = current.copy(pingIntervalSeconds = clamped)
+            if (updated.gameMode == GameMode.EXTRACTION) {
+                val minDur = ExtractionSolver.requiredMinimumDurationSeconds(updated)
+                updated.copy(durationSeconds = maxOf(updated.durationSeconds, minDur))
+            } else {
+                updated
+            }
+        }
         scheduleHostLobbySync()
     }
 
@@ -1176,14 +1236,18 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     fun updateLobbyBoundaryMode(mode: PlayBoundaryMode) {
         _lobbyConfig.update { current ->
             val fallbackCenter = _liveGps.value?.point ?: current.center
-            if (current.gameMode == com.example.domain.GameMode.STORM) {
-                current.copy(
+            when (current.gameMode) {
+                GameMode.STORM -> current.copy(
                     boundaryMode = PlayBoundaryMode.CIRCLE,
                     center = fallbackCenter,
                     shrinkingZoneEnabled = true
                 )
-            } else {
-                current.copy(
+                GameMode.EXTRACTION -> current.copy(
+                    boundaryMode = PlayBoundaryMode.CIRCLE,
+                    center = fallbackCenter,
+                    shrinkingZoneEnabled = false
+                )
+                else -> current.copy(
                     boundaryMode = mode,
                     center = fallbackCenter,
                     shrinkingZoneEnabled = false
@@ -1200,7 +1264,12 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
 
     fun updateLobbyRadius(meters: Double) {
         _lobbyConfig.update { current ->
-            val clampedRadius = meters.coerceIn(MatchLimits.MIN_ZONE_RADIUS_METERS, MatchLimits.MAX_ZONE_RADIUS_METERS)
+            val maxR = if (current.gameMode == GameMode.GRAND_HUNT) {
+                MatchLimits.MAX_GRAND_HUNT_ZONE_RADIUS_METERS
+            } else {
+                MatchLimits.MAX_ZONE_RADIUS_METERS
+            }
+            val clampedRadius = meters.coerceIn(MatchLimits.MIN_ZONE_RADIUS_METERS, maxR)
             val maxMin = (clampedRadius - 50.0)
                 .coerceIn(MatchLimits.MIN_STORM_MIN_RADIUS_METERS, MatchLimits.MAX_STORM_MIN_RADIUS_METERS)
             current.copy(
@@ -1236,9 +1305,217 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         scheduleHostLobbySync()
     }
 
+    // --- Extraction mode configuration ---
+
+    fun updateExtractionPhaseCount(phases: Int) {
+        val clamped = phases.coerceIn(MatchLimits.MIN_EXTRACTION_PHASES, MatchLimits.MAX_EXTRACTION_PHASES)
+        _lobbyConfig.update { current ->
+            val trimmedZones = current.extractionZones.take(clamped)
+            val updated = current.copy(
+                extractionPhaseCount = clamped,
+                extractionZones = trimmedZones,
+                extractionZonesOsmVerified = if (trimmedZones.size < clamped) false else current.extractionZonesOsmVerified
+            )
+            val minDur = ExtractionSolver.requiredMinimumDurationSeconds(updated)
+            updated.copy(durationSeconds = maxOf(updated.durationSeconds, minDur))
+        }
+        scheduleHostLobbySync()
+    }
+
+    fun updateExtractionZoneRadius(radiusMeters: Double) {
+        val clamped = radiusMeters.coerceIn(
+            MatchLimits.MIN_EXTRACTION_ZONE_RADIUS_METERS,
+            MatchLimits.MAX_EXTRACTION_ZONE_RADIUS_METERS
+        )
+        _lobbyConfig.update { current ->
+            current.copy(
+                extractionZoneRadiusMeters = clamped,
+                initialRadiusMeters = clamped
+            )
+        }
+        scheduleHostLobbySync()
+    }
+
+    fun updateExtractionTransitionSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(
+            MatchLimits.MIN_EXTRACTION_TRANSITION_SECONDS,
+            MatchLimits.MAX_EXTRACTION_TRANSITION_SECONDS
+        )
+        _lobbyConfig.update { current ->
+            val updated = current.copy(extractionTransitionSeconds = clamped)
+            val minDur = ExtractionSolver.requiredMinimumDurationSeconds(updated)
+            updated.copy(durationSeconds = maxOf(updated.durationSeconds, minDur))
+        }
+        scheduleHostLobbySync()
+    }
+
+    fun updateExtractionHoldSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(
+            MatchLimits.MIN_EXTRACTION_HOLD_SECONDS,
+            MatchLimits.MAX_EXTRACTION_HOLD_SECONDS
+        )
+        _lobbyConfig.update { current ->
+            val updated = current.copy(extractionHoldSeconds = clamped)
+            val minDur = ExtractionSolver.requiredMinimumDurationSeconds(updated)
+            updated.copy(durationSeconds = maxOf(updated.durationSeconds, minDur))
+        }
+        scheduleHostLobbySync()
+    }
+
+    fun updateExtractionPenaltyMode(mode: ExtractionPenaltyMode) {
+        _lobbyConfig.update { current ->
+            current.copy(
+                extractionPenaltyMode = mode,
+                capturedBecomesHunter = if (current.gameMode == GameMode.EXTRACTION) {
+                    mode == ExtractionPenaltyMode.CONVERT_TO_HUNTER
+                } else {
+                    current.capturedBecomesHunter
+                }
+            )
+        }
+        scheduleHostLobbySync()
+    }
+
+    fun updateExtractionPlacementMode(mode: ExtractionPlacementMode) {
+        _lobbyConfig.update { current ->
+            current.copy(extractionPlacementMode = mode)
+        }
+        scheduleHostLobbySync()
+        if (mode == ExtractionPlacementMode.RANDOMIZED &&
+            _lobbyConfig.value.extractionZones.size < _lobbyConfig.value.extractionPhaseCount
+        ) {
+            generateRandomizedExtractionZones()
+        }
+    }
+
+    fun updateExtractionInterZoneDistance(meters: Double) {
+        val clamped = meters.coerceIn(
+            MatchLimits.MIN_EXTRACTION_INTER_ZONE_METERS,
+            MatchLimits.MAX_EXTRACTION_INTER_ZONE_METERS
+        )
+        _lobbyConfig.update { it.copy(extractionInterZoneDistanceMeters = clamped) }
+        scheduleHostLobbySync()
+    }
+
+    fun addManualExtractionZone(point: GeoPoint) {
+        _lobbyConfig.update { current ->
+            val maxPhases = current.extractionPhaseCount.coerceIn(
+                MatchLimits.MIN_EXTRACTION_PHASES,
+                MatchLimits.MAX_EXTRACTION_PHASES
+            )
+            val base = if (current.extractionZones.size >= maxPhases) {
+                current.extractionZones.dropLast(1)
+            } else {
+                current.extractionZones
+            }
+            val updated = base + point
+            current.copy(
+                extractionPlacementMode = ExtractionPlacementMode.MANUAL,
+                extractionZones = updated,
+                extractionZonesOsmVerified = false,
+                center = updated.firstOrNull() ?: current.center
+            )
+        }
+        _extractionZoneGenStatus.value = "Zones placées manuellement (${_lobbyConfig.value.extractionZones.size}/${_lobbyConfig.value.extractionPhaseCount})"
+        scheduleHostLobbySync()
+    }
+
+    fun undoManualExtractionZone() {
+        _lobbyConfig.update { current ->
+            if (current.extractionZones.isEmpty()) current
+            else {
+                val updated = current.extractionZones.dropLast(1)
+                current.copy(
+                    extractionZones = updated,
+                    extractionZonesOsmVerified = false,
+                    center = updated.firstOrNull() ?: current.center
+                )
+            }
+        }
+        scheduleHostLobbySync()
+    }
+
+    fun clearManualExtractionZones() {
+        _lobbyConfig.update { current ->
+            current.copy(
+                extractionZones = emptyList(),
+                extractionZonesOsmVerified = false
+            )
+        }
+        _extractionZoneGenStatus.value = null
+        scheduleHostLobbySync()
+    }
+
+    fun generateRandomizedExtractionZones() {
+        val current = _lobbyConfig.value
+        if (!current.isHost) return
+        extractionZoneGenJob?.cancel()
+        extractionZoneGenJob = viewModelScope.launch {
+            _isGeneratingExtractionZones.value = true
+            _extractionZoneGenStatus.value = "Analyse des zones accessibles (OpenStreetMap)..."
+            try {
+                val baseCenter = _liveGps.value?.point ?: current.center
+                val freshSeed = Random.nextInt(100_000, 999_999)
+                val genResult = overpassZoneGenerator.generateWalkableZones(
+                    config = current.copy(center = baseCenter),
+                    seed = freshSeed
+                )
+                _lobbyConfig.update { cfg ->
+                    cfg.copy(
+                        extractionPlacementMode = ExtractionPlacementMode.RANDOMIZED,
+                        modeSeed = freshSeed,
+                        extractionZones = genResult.zones,
+                        extractionZonesOsmVerified = genResult.osmVerified,
+                        center = genResult.zones.firstOrNull() ?: cfg.center
+                    )
+                }
+                _extractionZoneGenStatus.value = genResult.statusMessageFr
+                scheduleHostLobbySync(immediate = true)
+            } finally {
+                _isGeneratingExtractionZones.value = false
+            }
+        }
+    }
+
+    // --- Grand Hunt mode configuration ---
+
+    fun updateGrandHuntInitialBlur(meters: Double) {
+        val clamped = meters.coerceIn(
+            MatchLimits.MIN_GRAND_HUNT_BLUR_METERS,
+            MatchLimits.MAX_GRAND_HUNT_BLUR_METERS
+        )
+        _lobbyConfig.update { it.copy(grandHuntInitialBlurMeters = clamped) }
+        scheduleHostLobbySync()
+    }
+
+    fun updateGrandHuntStartPing(seconds: Int) {
+        val clamped = seconds.coerceIn(
+            MatchLimits.MIN_GRAND_HUNT_START_PING_SECONDS,
+            MatchLimits.MAX_GRAND_HUNT_START_PING_SECONDS
+        )
+        _lobbyConfig.update { current ->
+            current.copy(
+                grandHuntStartPingSeconds = clamped,
+                grandHuntEndPingSeconds = current.grandHuntEndPingSeconds.coerceAtMost(clamped)
+            )
+        }
+        scheduleHostLobbySync()
+    }
+
+    fun updateGrandHuntEndPing(seconds: Int) {
+        _lobbyConfig.update { current ->
+            val clamped = seconds.coerceIn(
+                MatchLimits.MIN_GRAND_HUNT_END_PING_SECONDS,
+                MatchLimits.MAX_GRAND_HUNT_END_PING_SECONDS
+            ).coerceAtMost(current.grandHuntStartPingSeconds)
+            current.copy(grandHuntEndPingSeconds = clamped)
+        }
+        scheduleHostLobbySync()
+    }
+
     fun addLobbyPolygonVertex(point: GeoPoint) {
         _lobbyConfig.update { current ->
-            if (current.gameMode == com.example.domain.GameMode.STORM) return@update current
+            if (current.gameMode == GameMode.STORM || current.gameMode == GameMode.EXTRACTION) return@update current
             val updated = current.boundaryPolygon + point
             current.copy(
                 boundaryMode = PlayBoundaryMode.POLYGON,
@@ -1270,16 +1547,21 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
 
     fun applySavedPlayZone(zone: SavedPlayZone) {
         _lobbyConfig.update { current ->
-            if (current.gameMode == com.example.domain.GameMode.STORM) {
-                current.copy(
+            when (current.gameMode) {
+                GameMode.STORM -> current.copy(
                     arenaName = zone.name,
                     boundaryMode = PlayBoundaryMode.CIRCLE,
                     center = zone.center,
                     initialRadiusMeters = zone.radiusMeters,
                     shrinkingZoneEnabled = true
                 )
-            } else {
-                current.copy(
+                GameMode.EXTRACTION -> current.copy(
+                    arenaName = zone.name,
+                    boundaryMode = PlayBoundaryMode.CIRCLE,
+                    center = zone.center,
+                    shrinkingZoneEnabled = false
+                )
+                else -> current.copy(
                     arenaName = zone.name,
                     boundaryMode = zone.boundaryMode,
                     center = zone.center,
@@ -1292,7 +1574,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         scheduleHostLobbySync()
     }
 
-    fun updateLobbyGameMode(mode: com.example.domain.GameMode) {
+    fun updateLobbyGameMode(mode: GameMode) {
         _lobbyConfig.update { current ->
             val fallbackCenter = if (current.boundaryMode == PlayBoundaryMode.NONE) {
                 _liveGps.value?.point ?: current.center
@@ -1302,17 +1584,24 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
             current.withGameMode(mode, fallbackCenter = fallbackCenter)
         }
         scheduleHostLobbySync()
+        if (mode == GameMode.EXTRACTION &&
+            _lobbyConfig.value.isHost &&
+            _lobbyConfig.value.extractionPlacementMode == ExtractionPlacementMode.RANDOMIZED &&
+            _lobbyConfig.value.extractionZones.size < _lobbyConfig.value.extractionPhaseCount
+        ) {
+            generateRandomizedExtractionZones()
+        }
     }
 
     fun updateLobbyShrinkingZone(enabled: Boolean) {
         updateLobbyGameMode(
-            if (enabled) com.example.domain.GameMode.STORM else com.example.domain.GameMode.CLASSIC
+            if (enabled) GameMode.STORM else GameMode.CLASSIC
         )
     }
 
     fun updateLobbyCapturedBecomesHunter(enabled: Boolean) {
         updateLobbyGameMode(
-            if (enabled) com.example.domain.GameMode.ZOMBIE else com.example.domain.GameMode.CLASSIC
+            if (enabled) GameMode.ZOMBIE else GameMode.CLASSIC
         )
     }
 
@@ -1710,6 +1999,8 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         lastPushedPoint = null
         lastPushedOutOfZone = false
         lastActiveSyncCompletedMs = 0L
+        lastExtractionPenaltyPhaseSent = -1
+        extractionCompleteSent = false
 
         val prefs = preferences.value
         val gpsCenter = _liveGps.value?.point
@@ -1747,7 +2038,8 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         _liveMatch.value = initial
-        startGpsUpdates(highAccuracy = true)
+        val (initHighAcc, initIntervalMs) = desiredGpsProfile(initial)
+        startGpsUpdates(highAccuracy = initHighAcc, intervalMsOverride = initIntervalMs)
         handleOutOfZoneAlertTransition(initial)
 
         val isRemoteGuest = !matchConfig.isHost || initiatedByRemoteStart
@@ -1757,7 +2049,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                 var startResult = supabaseService.startMatchOnServer(
                     matchId = remoteMatchId,
                     hostPlayerId = myPlayerId,
-                    config = matchConfig,
+                    config = initial.config,
                     hasHeadStart = initial.phase == MatchPhase.PREPARATION,
                     agents = initial.agents
                 )
@@ -1766,7 +2058,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                     startResult = supabaseService.startMatchOnServer(
                         matchId = remoteMatchId,
                         hostPlayerId = myPlayerId,
-                        config = matchConfig,
+                        config = initial.config,
                         hasHeadStart = initial.phase == MatchPhase.PREPARATION,
                         agents = initial.agents
                     )
@@ -1801,6 +2093,58 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                 val updated = tickedState ?: break
                 handleOutOfZoneAlertTransition(updated)
 
+                // Adaptation éco-batterie GPS en mode Traque grande échelle
+                val (nextHighAcc, nextIntervalMs) = desiredGpsProfile(updated)
+                if (nextHighAcc != isGpsHighAccuracyActive || nextIntervalMs != activeGpsIntervalMs) {
+                    startGpsUpdates(highAccuracy = nextHighAcc, intervalMsOverride = nextIntervalMs)
+                }
+
+                // Mode Extraction : pénalité de transition & validation d'extraction finale côté serveur
+                if (updated.config.gameMode == GameMode.EXTRACTION && updated.phase == MatchPhase.HUNTING) {
+                    val ext = updated.extractionState
+                    val human = updated.humanAgent
+                    val humanTol = updated.lastHumanGpsAccuracyMeters.toDouble().coerceIn(0.0, 50.0)
+                    val isActiveHumanRunner = human != null &&
+                        human.role == PlayerRole.RUNNER &&
+                        !human.captured &&
+                        !human.extracted
+
+                    if (ext != null && ext.justLockedTransition && ext.lockedPhaseIndex != lastExtractionPenaltyPhaseSent) {
+                        if (isActiveHumanRunner && human != null) {
+                            val insideNew = GeoUtils.distanceMeters(ext.activeZoneCenter, human.position) <= ext.zoneRadiusMeters + humanTol
+                            if (!insideNew) {
+                                lastExtractionPenaltyPhaseSent = ext.lockedPhaseIndex
+                                hapticManager.pulseDanger(preferences.value.hapticsEnabled)
+                                _liveMatch.update { st -> st?.let { engine.applyLocalExtractionPenalty(it) } }
+                                viewModelScope.launch(Dispatchers.IO) {
+                                    supabaseService.applyExtractionPhasePenalty(remoteMatchId, myPlayerId)
+                                    realtimeSocket?.sendBroadcast("match_changed")
+                                    syncActiveRemotePlayersOnce(remoteMatchId, force = true)
+                                }
+                            }
+                        }
+                    }
+
+                    if (ext != null &&
+                        ext.subPhase == ExtractionSubPhase.FINAL_HOLD &&
+                        !extractionCompleteSent &&
+                        isActiveHumanRunner &&
+                        human != null
+                    ) {
+                        val insideFinal = GeoUtils.distanceMeters(ext.activeZoneCenter, human.position) <= ext.zoneRadiusMeters + humanTol
+                        if (insideFinal && ext.finalHoldProgressSeconds >= ext.finalHoldTargetSeconds) {
+                            extractionCompleteSent = true
+                            hapticManager.pulseSuccess(preferences.value.hapticsEnabled)
+                            _liveMatch.update { st -> st?.let { engine.applyLocalExtractionSuccess(it) } }
+                            viewModelScope.launch(Dispatchers.IO) {
+                                supabaseService.completeRunnerExtraction(remoteMatchId, myPlayerId)
+                                realtimeSocket?.sendBroadcast("match_changed")
+                                syncActiveRemotePlayersOnce(remoteMatchId, force = true)
+                            }
+                        }
+                    }
+                }
+
                 if (matchConfig.isHost) {
                     if (prevPhase == MatchPhase.PREPARATION && updated.phase == MatchPhase.HUNTING) {
                         viewModelScope.launch(Dispatchers.IO) {
@@ -1812,7 +2156,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                         }
                     }
                     val emittedSec = updated.pings.firstOrNull { !it.isOutOfZoneAlert }?.emittedAtSecond
-                    if (emittedSec != null && emittedSec != prevPingSec) {
+                    if (emittedSec != null && emittedSec != prevPingSec && !updated.isGrandHuntFinalLive) {
                         viewModelScope.launch(Dispatchers.IO) {
                             supabaseService.refreshRunnerPingsOnServer(remoteMatchId, updated.elapsedSeconds)
                             realtimeSocket?.sendBroadcast(
@@ -1832,8 +2176,9 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                     hapticManager.pulseSuccess(hapticsOn)
                 }
 
-                if (updated.phase == MatchPhase.FINISHED) {
-                    persistFinishedMatch(updated)
+                val latestState = _liveMatch.value ?: updated
+                if (latestState.phase == MatchPhase.FINISHED) {
+                    persistFinishedMatch(latestState)
                     break
                 }
             }
@@ -1841,14 +2186,18 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun computeActiveSyncIntervalMs(state: LiveMatchState): Long {
+        if (state.config.gameMode == GameMode.GRAND_HUNT && state.phase == MatchPhase.HUNTING) {
+            val tierMs = state.grandHuntState?.ecoBatteryTier?.remoteSyncIntervalMs ?: GrandHuntEcoTier.CRUISE.remoteSyncIntervalMs
+            return if (isRealtimeConnected.get()) tierMs else tierMs.coerceAtMost(6_000L)
+        }
         val human = state.humanAgent
         val baseMs = when {
             state.phase == MatchPhase.PREPARATION -> 4_000L
-            human == null || human.captured -> 5_000L
+            human == null || human.captured || human.extracted -> 5_000L
             human.role == PlayerRole.HUNTER -> 3_000L
             else -> {
                 val activeFellowRunners = state.agents.count {
-                    !it.isHuman && it.role == PlayerRole.RUNNER && !it.captured
+                    !it.isHuman && it.role == PlayerRole.RUNNER && !it.captured && !it.extracted
                 }
                 if (activeFellowRunners > 0) 3_500L else 6_000L
             }
@@ -1897,7 +2246,8 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                     },
                     lastPingAtSec = rp.lastPingAtSec,
                     secretCode = rp.secretCode,
-                    avatarData = resolvedAvatar
+                    avatarData = resolvedAvatar,
+                    extracted = rp.extracted
                 )
             }
             val parsedOutcome = tick.outcome?.let { name -> MatchOutcome.entries.firstOrNull { it.name == name } }
@@ -2107,6 +2457,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
             human != null &&
             human.role == PlayerRole.RUNNER &&
             !human.captured &&
+            !human.extracted &&
             human.outOfZone
 
         val now = System.currentTimeMillis()

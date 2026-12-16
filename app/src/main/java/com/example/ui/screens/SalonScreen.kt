@@ -64,6 +64,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.domain.ExtractionPenaltyMode
+import com.example.domain.ExtractionPlacementMode
 import com.example.domain.GameMode
 import com.example.domain.GeoPoint
 import com.example.domain.GeoUtils
@@ -76,6 +78,7 @@ import com.example.hardware.GpsReading
 import com.example.hardware.OsmTileManager
 import com.example.ui.theme.ElevatedSlate
 import com.example.ui.theme.HunterCrimson
+import com.example.ui.theme.HunterCrimsonContainer
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.RadarSlate
@@ -85,7 +88,9 @@ import com.example.ui.theme.StormViolet
 import com.example.ui.theme.StormVioletContainer
 import com.example.ui.theme.SurfaceBorder
 import com.example.ui.theme.TacticalAmber
+import com.example.ui.theme.TacticalAmberContainer
 import com.example.ui.theme.TelemetryCyan
+import com.example.ui.theme.TelemetryCyanContainer
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -100,6 +105,8 @@ fun SalonScreen(
     osmTilesEnabled: Boolean,
     syncStatusMessage: String? = null,
     isServerConnected: Boolean = true,
+    isGeneratingExtractionZones: Boolean = false,
+    extractionZoneGenStatus: String? = null,
     onBack: () -> Unit,
     onTogglePlayerRole: (String) -> Unit,
     onToggleReady: () -> Unit,
@@ -113,6 +120,20 @@ fun SalonScreen(
     onStormWaveIntervalChange: (Int) -> Unit = {},
     onStormShrinkPercentChange: (Int) -> Unit = {},
     onStormMinRadiusChange: (Double) -> Unit = {},
+    onExtractionPhaseCountChange: (Int) -> Unit = {},
+    onExtractionZoneRadiusChange: (Double) -> Unit = {},
+    onExtractionTransitionChange: (Int) -> Unit = {},
+    onExtractionHoldChange: (Int) -> Unit = {},
+    onExtractionPenaltyModeChange: (ExtractionPenaltyMode) -> Unit = {},
+    onExtractionPlacementModeChange: (ExtractionPlacementMode) -> Unit = {},
+    onExtractionInterZoneDistanceChange: (Double) -> Unit = {},
+    onAddManualExtractionZone: (GeoPoint) -> Unit = {},
+    onUndoManualExtractionZone: () -> Unit = {},
+    onClearManualExtractionZones: () -> Unit = {},
+    onGenerateRandomizedExtractionZones: () -> Unit = {},
+    onGrandHuntInitialBlurChange: (Double) -> Unit = {},
+    onGrandHuntStartPingChange: (Int) -> Unit = {},
+    onGrandHuntEndPingChange: (Int) -> Unit = {},
     onBoundaryModeChange: (PlayBoundaryMode) -> Unit,
     onBoundaryCenterChange: (GeoPoint) -> Unit,
     onRadiusChange: (Double) -> Unit,
@@ -151,7 +172,14 @@ fun SalonScreen(
         config.sessionCode.toCharArray().joinToString(" ")
     }
     val polygonIncomplete = config.boundaryMode == PlayBoundaryMode.POLYGON && config.boundaryPolygon.size < 3
-    val canHostStart = isServerConnected && config.hasValidTeams && config.allGuestsReady && !polygonIncomplete
+    val manualExtractionIncomplete = config.gameMode == GameMode.EXTRACTION &&
+        config.extractionPlacementMode == ExtractionPlacementMode.MANUAL &&
+        config.extractionZones.size < config.extractionPhaseCount
+    val canHostStart = isServerConnected &&
+        config.hasValidTeams &&
+        config.allGuestsReady &&
+        !polygonIncomplete &&
+        !manualExtractionIncomplete
     val hunterCount = remember(config.lobbyPlayers) { config.lobbyPlayers.count { it.role == PlayerRole.HUNTER } }
     val runnerCount = remember(config.lobbyPlayers) { config.lobbyPlayers.count { it.role == PlayerRole.RUNNER } }
 
@@ -273,7 +301,7 @@ fun SalonScreen(
                         icon = Icons.Default.Tune,
                         label = "Réglages",
                         selected = selectedTab == 1,
-                        badgeDotColor = if (polygonIncomplete) HunterCrimson else null,
+                        badgeDotColor = if (polygonIncomplete || manualExtractionIncomplete) HunterCrimson else null,
                         onClick = { selectedTab = 1 },
                         modifier = Modifier
                             .weight(1f)
@@ -508,11 +536,25 @@ fun SalonScreen(
                         Spacer(Modifier.height(8.dp))
                         SalonGameModeCard(
                             config = config,
+                            isGeneratingExtractionZones = isGeneratingExtractionZones,
+                            extractionZoneGenStatus = extractionZoneGenStatus,
                             onGameModeChange = onGameModeChange,
                             onStormShrinkModeChange = onStormShrinkModeChange,
                             onStormWaveIntervalChange = onStormWaveIntervalChange,
                             onStormShrinkPercentChange = onStormShrinkPercentChange,
-                            onStormMinRadiusChange = onStormMinRadiusChange
+                            onStormMinRadiusChange = onStormMinRadiusChange,
+                            onExtractionPhaseCountChange = onExtractionPhaseCountChange,
+                            onExtractionZoneRadiusChange = onExtractionZoneRadiusChange,
+                            onExtractionTransitionChange = onExtractionTransitionChange,
+                            onExtractionHoldChange = onExtractionHoldChange,
+                            onExtractionPenaltyModeChange = onExtractionPenaltyModeChange,
+                            onExtractionPlacementModeChange = onExtractionPlacementModeChange,
+                            onExtractionInterZoneDistanceChange = onExtractionInterZoneDistanceChange,
+                            onGenerateRandomizedExtractionZones = onGenerateRandomizedExtractionZones,
+                            onOpenBoundaryEditor = { showBoundaryScreen = true },
+                            onGrandHuntInitialBlurChange = onGrandHuntInitialBlurChange,
+                            onGrandHuntStartPingChange = onGrandHuntStartPingChange,
+                            onGrandHuntEndPingChange = onGrandHuntEndPingChange
                         )
                     }
 
@@ -560,6 +602,7 @@ fun SalonScreen(
                             !config.hasValidTeams -> "Il faut au moins 1 chasseur et 1 fuyard réels dans le salon."
                             !config.allGuestsReady -> "En attente que tous les joueurs soient prêts ($readyCount/$guestsCount)."
                             polygonIncomplete -> "Ajoutez au moins 3 sommets dans Limite de jeu pour le polygone."
+                            manualExtractionIncomplete -> "Placez les ${config.extractionPhaseCount} zones d'extraction sur la carte (${config.extractionZones.size}/${config.extractionPhaseCount})."
                             else -> null
                         }
                         if (hostNotice != null) {
@@ -662,6 +705,8 @@ fun SalonScreen(
                 liveGps = liveGps,
                 tileManager = tileManager,
                 osmTilesEnabled = osmTilesEnabled,
+                isGeneratingExtractionZones = isGeneratingExtractionZones,
+                extractionZoneGenStatus = extractionZoneGenStatus,
                 onModeSelected = onBoundaryModeChange,
                 onCenterSelected = onBoundaryCenterChange,
                 onRadiusChanged = onRadiusChange,
@@ -669,6 +714,12 @@ fun SalonScreen(
                 onUndoPolygonVertex = onUndoPolygonVertex,
                 onClearPolygon = onClearPolygon,
                 onApplySavedZone = onApplySavedPlayZone,
+                onExtractionZoneRadiusChanged = onExtractionZoneRadiusChange,
+                onExtractionPlacementModeChanged = onExtractionPlacementModeChange,
+                onAddManualExtractionZone = onAddManualExtractionZone,
+                onUndoManualExtractionZone = onUndoManualExtractionZone,
+                onClearManualExtractionZones = onClearManualExtractionZones,
+                onGenerateRandomizedExtractionZones = onGenerateRandomizedExtractionZones,
                 onDone = { showBoundaryScreen = false }
             )
         }
@@ -742,22 +793,43 @@ private fun SalonQuickRulesSummaryCard(
         GameMode.CLASSIC -> RunnerEmerald
         GameMode.ZOMBIE -> HunterCrimson
         GameMode.STORM -> StormViolet
+        GameMode.EXTRACTION -> TelemetryCyan
+        GameMode.GRAND_HUNT -> TacticalAmber
     }
     val modeBg = when (config.gameMode) {
         GameMode.CLASSIC -> RunnerEmeraldContainer
-        GameMode.ZOMBIE -> ElevatedSlate
+        GameMode.ZOMBIE -> HunterCrimsonContainer
         GameMode.STORM -> StormVioletContainer
+        GameMode.EXTRACTION -> TelemetryCyanContainer
+        GameMode.GRAND_HUNT -> TacticalAmberContainer
+    }
+    val durationMin = (config.durationSeconds / 60).coerceAtLeast(1)
+    val durationText = when {
+        durationMin >= 60 && durationMin % 60 == 0 -> "${durationMin / 60} h"
+        durationMin > 60 -> "${durationMin / 60}h${(durationMin % 60).toString().padStart(2, '0')}"
+        else -> "$durationMin min"
     }
     val pingText = if (config.pingIntervalSeconds >= 60 && config.pingIntervalSeconds % 60 == 0) {
         "${config.pingIntervalSeconds / 60}m"
     } else {
         "${config.pingIntervalSeconds}s"
     }
-    val zoneText = when {
-        isStorm -> "Tempête ${GeoUtils.formatDistance(config.initialRadiusMeters)}"
-        config.boundaryMode == PlayBoundaryMode.NONE -> "Zone libre"
-        config.boundaryMode == PlayBoundaryMode.CIRCLE -> "Rond ${GeoUtils.formatDistance(config.initialRadiusMeters)}"
-        else -> "Polygone (${config.boundaryPolygon.size} pts)"
+    val summaryDetail = when (config.gameMode) {
+        GameMode.EXTRACTION -> {
+            "${config.extractionPhaseCount} zones · ${GeoUtils.formatDistance(config.extractionZoneRadiusMeters)} · Ping $pingText"
+        }
+        GameMode.GRAND_HUNT -> {
+            "$durationText · Flou ±${GeoUtils.formatDistance(config.grandHuntInitialBlurMeters)} · 5m LIVE"
+        }
+        else -> {
+            val zoneText = when {
+                isStorm -> "Tempête ${GeoUtils.formatDistance(config.initialRadiusMeters)}"
+                config.boundaryMode == PlayBoundaryMode.NONE -> "Zone libre"
+                config.boundaryMode == PlayBoundaryMode.CIRCLE -> "Rond ${GeoUtils.formatDistance(config.initialRadiusMeters)}"
+                else -> "Polygone (${config.boundaryPolygon.size} pts)"
+            }
+            "$durationText · Ping $pingText · $zoneText"
+        }
     }
     val shape = RoundedCornerShape(16.dp)
 
@@ -797,7 +869,7 @@ private fun SalonQuickRulesSummaryCard(
                     )
                 }
                 Text(
-                    text = "${config.durationSeconds / 60} min · Ping $pingText · $zoneText",
+                    text = summaryDetail,
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
                     maxLines = 1,

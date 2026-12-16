@@ -32,6 +32,7 @@ data class RemoteMatchPlayer(
     val isReady: Boolean = false,
     val secretCode: String,
     val captured: Boolean,
+    val extracted: Boolean = false,
     val outOfZone: Boolean,
     val lat: Double,
     val lon: Double,
@@ -49,6 +50,7 @@ data class RemoteMatchSnapshot(
     val outcome: String?,
     val serverElapsedSec: Int = 0,
     val lastCapturedPlayerId: String? = null,
+    val isGrandHuntFinalLive: Boolean = false,
     val config: MatchConfig,
     val players: List<RemoteMatchPlayer>
 )
@@ -59,6 +61,7 @@ data class RemoteActiveMatchTick(
     val outcome: String?,
     val serverElapsedSec: Int = 0,
     val lastCapturedPlayerId: String? = null,
+    val isGrandHuntFinalLive: Boolean = false,
     val players: List<RemoteMatchPlayer>,
     val fullLobbySnapshot: RemoteMatchSnapshot? = null
 )

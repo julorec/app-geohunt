@@ -72,7 +72,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.Flag
 import com.example.domain.AgentPostGameScore
+import com.example.domain.GameMode
 import com.example.domain.GeoUtils
 import com.example.domain.LiveMatchState
 import com.example.domain.ManhuntScoring
@@ -87,6 +89,7 @@ import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.RadarSlate
 import com.example.ui.theme.RunnerEmerald
 import com.example.ui.theme.RunnerEmeraldContainer
+import com.example.ui.theme.SparkGold
 import com.example.ui.theme.SurfaceBorder
 import com.example.ui.theme.TacticalAmber
 import com.example.ui.theme.TacticalAmberContainer
@@ -205,7 +208,10 @@ fun PostGameSummaryScreen(
             }
 
             // 5. Scoring Rules Recap Card (Own Team)
-            ScoringRulesReferenceCard(teamRole = humanTeamRole)
+            ScoringRulesReferenceCard(
+                teamRole = humanTeamRole,
+                isExtractionMode = state.config.gameMode == GameMode.EXTRACTION
+            )
 
             Spacer(Modifier.height(4.dp))
         }
@@ -435,6 +441,14 @@ private fun PostGameHeroBanner(
                         border = TelemetryCyan.copy(alpha = 0.65f)
                     )
                 }
+                if (breakdown.extractionBonus > 0) {
+                    SummaryChip(
+                        label = "EXTRAIT +${ManhuntScoring.POINTS_EXTRACTION_SUCCESS}",
+                        bg = TacticalAmberContainer,
+                        fg = SparkGold,
+                        border = SparkGold.copy(alpha = 0.7f)
+                    )
+                }
             }
         }
     }
@@ -528,6 +542,20 @@ private fun PersonalScoreBreakdownCard(
                     badgeColor = TelemetryCyan,
                     pointsText = "+${breakdown.lastRunnerCapturedBonus} pts",
                     pointsColor = TelemetryCyan
+                )
+            }
+
+            // 3b. Extraction success bonus (+200 pts)
+            if (breakdown.extractionBonus > 0) {
+                ScoreFormulaRow(
+                    icon = Icons.Default.Flag,
+                    iconTint = SparkGold,
+                    title = "Extraction réussie",
+                    formula = "Zone finale maintenue jusqu'au bout",
+                    badgeText = "EXTRAIT",
+                    badgeColor = SparkGold,
+                    pointsText = "+${breakdown.extractionBonus} pts",
+                    pointsColor = SparkGold
                 )
             }
 
@@ -966,6 +994,7 @@ private fun PlayerScoreBreakdownRow(
     val borderColor = if (agent.isHuman) TacticalAmber else teamAccent
 
     val statusBadge: Pair<String, Color> = when {
+        summary.wasExtracted -> "Extrait" to SparkGold
         summary.wasLastRunnerCaptured -> "Dernier attrapé" to TelemetryCyan
         b.uncapturedRunnerWinMultiplierApplied -> "Survivant ×2" to RunnerEmerald
         agent.initialRole == PlayerRole.RUNNER && agent.role == PlayerRole.HUNTER -> "Converti" to TacticalAmber
@@ -980,6 +1009,9 @@ private fun PlayerScoreBreakdownRow(
         }
         if (b.capturesCount > 0) {
             add("${b.capturesCount} capt. (+${b.capturePoints})" to HunterCrimson)
+        }
+        if (b.extractionBonus > 0) {
+            add("Extrait (+${b.extractionBonus})" to SparkGold)
         }
         if (b.lastRunnerCapturedBonus > 0) {
             add("Dernier (+${b.lastRunnerCapturedBonus})" to TelemetryCyan)
@@ -1065,7 +1097,10 @@ private fun PlayerScoreBreakdownRow(
 }
 
 @Composable
-private fun ScoringRulesReferenceCard(teamRole: PlayerRole) {
+private fun ScoringRulesReferenceCard(
+    teamRole: PlayerRole,
+    isExtractionMode: Boolean = false
+) {
     val isHunter = teamRole == PlayerRole.HUNTER
     val accent = if (isHunter) HunterCrimson else RunnerEmerald
     val container = if (isHunter) HunterCrimsonContainer else RunnerEmeraldContainer
@@ -1097,6 +1132,8 @@ private fun ScoringRulesReferenceCard(teamRole: PlayerRole) {
                 Text(
                     text = if (isHunter) {
                         "• +25 pts par joueur attrapé\n• +300 pts par chasseur en cas de victoire"
+                    } else if (isExtractionMode) {
+                        "• +5 pts par minute complète survécue\n• +200 pts d'extraction réussie en zone finale\n• +150 pts en cas de victoire (×2 si non attrapé)"
                     } else {
                         "• +5 pts par minute complète survécue\n• +100 pts si dernier fuyard attrapé\n• +150 pts en cas de victoire (×2 si non attrapé)"
                     },

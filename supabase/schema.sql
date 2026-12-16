@@ -45,6 +45,9 @@ CREATE TABLE IF NOT EXISTS public.matches (
     storm_shrink_percent INTEGER NOT NULL DEFAULT 15,
     storm_min_radius_meters DOUBLE PRECISION NOT NULL DEFAULT 100,
     captured_becomes_hunter BOOLEAN NOT NULL DEFAULT FALSE,
+    game_mode TEXT NOT NULL DEFAULT 'CLASSIC',
+    mode_seed INTEGER NOT NULL DEFAULT 433454,
+    mode_options JSONB NOT NULL DEFAULT '{}'::jsonb,
     last_captured_player_id TEXT,
     started_at TIMESTAMPTZ,
     last_ping_wave_at TIMESTAMPTZ,
@@ -68,6 +71,7 @@ CREATE TABLE IF NOT EXISTS public.match_players (
     is_ready BOOLEAN NOT NULL DEFAULT FALSE,
     secret_code TEXT NOT NULL DEFAULT '',
     captured BOOLEAN NOT NULL DEFAULT FALSE,
+    extracted BOOLEAN NOT NULL DEFAULT FALSE,
     out_of_zone BOOLEAN NOT NULL DEFAULT FALSE,
     lat DOUBLE PRECISION NOT NULL DEFAULT 0,
     lon DOUBLE PRECISION NOT NULL DEFAULT 0,
@@ -87,8 +91,12 @@ ALTER TABLE public.matches ADD COLUMN IF NOT EXISTS storm_shrink_mode TEXT NOT N
 ALTER TABLE public.matches ADD COLUMN IF NOT EXISTS storm_wave_interval_seconds INTEGER NOT NULL DEFAULT 120;
 ALTER TABLE public.matches ADD COLUMN IF NOT EXISTS storm_shrink_percent INTEGER NOT NULL DEFAULT 15;
 ALTER TABLE public.matches ADD COLUMN IF NOT EXISTS storm_min_radius_meters DOUBLE PRECISION NOT NULL DEFAULT 100;
+ALTER TABLE public.matches ADD COLUMN IF NOT EXISTS game_mode TEXT NOT NULL DEFAULT 'CLASSIC';
+ALTER TABLE public.matches ADD COLUMN IF NOT EXISTS mode_seed INTEGER NOT NULL DEFAULT 433454;
+ALTER TABLE public.matches ADD COLUMN IF NOT EXISTS mode_options JSONB NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE public.match_players ADD COLUMN IF NOT EXISTS avatar_data TEXT;
 ALTER TABLE public.match_players ADD COLUMN IF NOT EXISTS is_ready BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.match_players ADD COLUMN IF NOT EXISTS extracted BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_match_players_match_role ON public.match_players (match_id, role);
 CREATE INDEX IF NOT EXISTS idx_match_players_match_updated ON public.match_players (match_id, updated_at);
@@ -335,7 +343,7 @@ BEGIN
           )
        OR (m.status IN ('FINISHED', 'ABORTED') AND m.updated_at < NOW() - INTERVAL '15 minutes')
        OR (m.status = 'LOBBY' AND m.updated_at < NOW() - INTERVAL '45 minutes')
-       OR (m.status IN ('PREPARATION', 'HUNTING') AND m.updated_at < NOW() - INTERVAL '2 hours');
+       OR (m.status IN ('PREPARATION', 'HUNTING') AND m.updated_at < NOW() - INTERVAL '7 hours');
     GET DIAGNOSTICS v_deleted = ROW_COUNT;
     RETURN v_deleted;
 END;
@@ -344,6 +352,7 @@ $$;
 -- ============================================================================
 -- RPC Serveur 1c : Création / mise à jour sécurisée du salon par l'hôte
 -- ============================================================================
+DROP FUNCTION IF EXISTS public.upsert_host_match(UUID, TEXT, TEXT, TEXT, TEXT, TEXT, DOUBLE PRECISION, DOUBLE PRECISION, TEXT, DOUBLE PRECISION, JSONB, INTEGER, INTEGER, INTEGER, BOOLEAN, TEXT, INTEGER, INTEGER, DOUBLE PRECISION, BOOLEAN);
 CREATE OR REPLACE FUNCTION public.upsert_host_match(
     p_host_player_id UUID,
     p_session_code TEXT,
@@ -364,7 +373,10 @@ CREATE OR REPLACE FUNCTION public.upsert_host_match(
     p_storm_wave_interval_seconds INTEGER,
     p_storm_shrink_percent INTEGER,
     p_storm_min_radius_meters DOUBLE PRECISION,
-    p_captured_becomes_hunter BOOLEAN
+    p_captured_becomes_hunter BOOLEAN,
+    p_game_mode TEXT DEFAULT NULL,
+    p_mode_seed INTEGER DEFAULT NULL,
+    p_mode_options JSONB DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -377,6 +389,14 @@ DECLARE
     v_role TEXT := CASE WHEN p_host_role IN ('HUNTER', 'RUNNER') THEN p_host_role ELSE 'HUNTER' END;
     v_mode TEXT := CASE WHEN p_boundary_mode IN ('NONE', 'CIRCLE', 'POLYGON') THEN p_boundary_mode ELSE 'NONE' END;
     v_storm_mode TEXT := CASE WHEN p_storm_shrink_mode IN ('WAVES', 'CONTINUOUS') THEN p_storm_shrink_mode ELSE 'WAVES' END;
+    v_game_mode TEXT := CASE
+        WHEN p_game_mode IN ('CLASSIC', 'ZOMBIE', 'STORM', 'EXTRACTION', 'GRAND_HUNT') THEN p_game_mode
+        WHEN COALESCE(p_shrinking_zone_enabled, FALSE) THEN 'STORM'
+        WHEN COALESCE(p_captured_becomes_hunter, FALSE) THEN 'ZOMBIE'
+        ELSE 'CLASSIC'
+    END;
+    v_mode_seed INTEGER := COALESCE(p_mode_seed, 433454);
+    v_mode_options JSONB := COALESCE(p_mode_options, '{}'::jsonb);
     v_existing public.matches%ROWTYPE;
     v_match_id UUID;
 BEGIN
@@ -405,9 +425,9 @@ BEGIN
             center_lat = p_center_lat,
             center_lon = p_center_lon,
             boundary_mode = v_mode,
-            initial_radius_meters = LEAST(GREATEST(50.0, COALESCE(p_initial_radius_meters, 500.0)), 20000.0),
+            initial_radius_meters = LEAST(GREATEST(50.0, COALESCE(p_initial_radius_meters, 500.0)), 50000.0),
             boundary_polygon = COALESCE(p_boundary_polygon, '[]'::jsonb),
-            duration_seconds = LEAST(GREATEST(60, COALESCE(p_duration_seconds, 600)), 7200),
+            duration_seconds = LEAST(GREATEST(60, COALESCE(p_duration_seconds, 600)), 21600),
             head_start_seconds = LEAST(GREATEST(0, COALESCE(p_head_start_seconds, 20)), 900),
             ping_interval_seconds = LEAST(GREATEST(10, COALESCE(p_ping_interval_seconds, 30)), 900),
             shrinking_zone_enabled = COALESCE(p_shrinking_zone_enabled, FALSE),
@@ -416,6 +436,9 @@ BEGIN
             storm_shrink_percent = LEAST(GREATEST(5, COALESCE(p_storm_shrink_percent, 15)), 30),
             storm_min_radius_meters = LEAST(GREATEST(30.0, COALESCE(p_storm_min_radius_meters, 100.0)), 10000.0),
             captured_becomes_hunter = COALESCE(p_captured_becomes_hunter, FALSE),
+            game_mode = v_game_mode,
+            mode_seed = v_mode_seed,
+            mode_options = v_mode_options,
             updated_at = NOW()
         WHERE id = v_existing.id
         RETURNING id INTO v_match_id;
@@ -425,14 +448,15 @@ BEGIN
             center_lat, center_lon, boundary_mode, initial_radius_meters, boundary_polygon,
             duration_seconds, head_start_seconds, ping_interval_seconds,
             shrinking_zone_enabled, storm_shrink_mode, storm_wave_interval_seconds,
-            storm_shrink_percent, storm_min_radius_meters, captured_becomes_hunter, updated_at
+            storm_shrink_percent, storm_min_radius_meters, captured_becomes_hunter,
+            game_mode, mode_seed, mode_options, updated_at
         ) VALUES (
             v_code, p_host_player_id, v_callsign,
             LEFT(COALESCE(NULLIF(TRIM(p_arena_name), ''), 'Secteur libre'), 60),
             'LOBBY', p_center_lat, p_center_lon, v_mode,
-            LEAST(GREATEST(50.0, COALESCE(p_initial_radius_meters, 500.0)), 20000.0),
+            LEAST(GREATEST(50.0, COALESCE(p_initial_radius_meters, 500.0)), 50000.0),
             COALESCE(p_boundary_polygon, '[]'::jsonb),
-            LEAST(GREATEST(60, COALESCE(p_duration_seconds, 600)), 7200),
+            LEAST(GREATEST(60, COALESCE(p_duration_seconds, 600)), 21600),
             LEAST(GREATEST(0, COALESCE(p_head_start_seconds, 20)), 900),
             LEAST(GREATEST(10, COALESCE(p_ping_interval_seconds, 30)), 900),
             COALESCE(p_shrinking_zone_enabled, FALSE),
@@ -441,6 +465,9 @@ BEGIN
             LEAST(GREATEST(5, COALESCE(p_storm_shrink_percent, 15)), 30),
             LEAST(GREATEST(30.0, COALESCE(p_storm_min_radius_meters, 100.0)), 10000.0),
             COALESCE(p_captured_becomes_hunter, FALSE),
+            v_game_mode,
+            v_mode_seed,
+            v_mode_options,
             NOW()
         )
         RETURNING id INTO v_match_id;
@@ -668,9 +695,9 @@ BEGIN
         RETURN;
     END IF;
 
-    IF v_player.role = 'RUNNER' AND NOT v_player.captured THEN
+    IF v_player.role = 'RUNNER' AND NOT v_player.captured AND NOT COALESCE(v_player.extracted, FALSE) THEN
         v_effective_ooz := COALESCE(p_out_of_zone, FALSE);
-        IF v_match.boundary_mode = 'CIRCLE' AND NOT v_match.shrinking_zone_enabled THEN
+        IF v_match.boundary_mode = 'CIRCLE' AND NOT v_match.shrinking_zone_enabled AND COALESCE(v_match.game_mode, 'CLASSIC') <> 'EXTRACTION' THEN
             v_dist := public.haversine_meters(v_match.center_lat, v_match.center_lon, p_lat, p_lon);
             v_effective_ooz := v_dist > (v_match.initial_radius_meters + 4.0);
         END IF;
@@ -767,6 +794,7 @@ DECLARE
     v_hunter public.match_players%ROWTYPE;
     v_target public.match_players%ROWTYPE;
     v_remaining_runners INTEGER;
+    v_extracted_runners INTEGER;
     v_clean_code TEXT := TRIM(COALESCE(p_secret_code, ''));
 BEGIN
     PERFORM public.assert_actor_matches_auth(p_hunter_player_id);
@@ -800,13 +828,14 @@ BEGIN
       AND player_id <> p_hunter_player_id
       AND role = 'RUNNER'
       AND captured = FALSE
+      AND COALESCE(extracted, FALSE) = FALSE
       AND secret_code <> ''
       AND secret_code = v_clean_code
     LIMIT 1
     FOR UPDATE;
 
     IF NOT FOUND THEN
-        RETURN jsonb_build_object('ok', false, 'error', 'Code secret incorrect ou fuyard déjà attrapé.');
+        RETURN jsonb_build_object('ok', false, 'error', 'Code secret incorrect ou fuyard déjà attrapé/extrait.');
     END IF;
 
     IF v_match.captured_becomes_hunter THEN
@@ -834,12 +863,16 @@ BEGIN
 
     SELECT COUNT(*) INTO v_remaining_runners
     FROM public.match_players
-    WHERE match_id = p_match_id AND role = 'RUNNER' AND captured = FALSE;
+    WHERE match_id = p_match_id AND role = 'RUNNER' AND captured = FALSE AND COALESCE(extracted, FALSE) = FALSE;
+
+    SELECT COUNT(*) INTO v_extracted_runners
+    FROM public.match_players
+    WHERE match_id = p_match_id AND COALESCE(extracted, FALSE) = TRUE;
 
     IF v_remaining_runners = 0 THEN
         UPDATE public.matches
         SET status = 'FINISHED',
-            outcome = 'HUNTERS_WIN',
+            outcome = CASE WHEN v_extracted_runners > 0 THEN 'RUNNERS_WIN' ELSE 'HUNTERS_WIN' END,
             last_captured_player_id = v_target.player_id,
             updated_at = NOW()
         WHERE id = p_match_id;
@@ -888,7 +921,7 @@ BEGIN
         last_ping_lon = lon,
         last_ping_at_sec = GREATEST(0, COALESCE(p_elapsed_sec, 0)),
         updated_at = NOW()
-    WHERE match_id = p_match_id AND role = 'RUNNER' AND captured = FALSE;
+    WHERE match_id = p_match_id AND role = 'RUNNER' AND captured = FALSE AND COALESCE(extracted, FALSE) = FALSE;
 
     GET DIAGNOSTICS v_updated = ROW_COUNT;
 
@@ -901,10 +934,156 @@ END;
 $$;
 
 -- ============================================================================
+-- RPC Serveur 3b : Extraction réussie & pénalité de transition (Mode Extraction)
+-- ============================================================================
+CREATE OR REPLACE FUNCTION public.complete_runner_extraction(
+    p_match_id UUID,
+    p_player_id TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_match public.matches%ROWTYPE;
+    v_player public.match_players%ROWTYPE;
+    v_remaining_runners INTEGER;
+BEGIN
+    PERFORM public.assert_actor_matches_auth(p_player_id);
+
+    SELECT * INTO v_match FROM public.matches WHERE id = p_match_id FOR UPDATE;
+    IF NOT FOUND OR v_match.status NOT IN ('HUNTING') THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'La partie n''est pas active.');
+    END IF;
+
+    SELECT * INTO v_player
+    FROM public.match_players
+    WHERE match_id = p_match_id AND player_id = p_player_id
+    FOR UPDATE;
+    IF NOT FOUND OR v_player.role <> 'RUNNER' OR v_player.captured THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'Joueur non éligible à l''extraction.');
+    END IF;
+
+    UPDATE public.match_players
+    SET extracted = TRUE,
+        out_of_zone = FALSE,
+        secret_code = '',
+        last_ping_lat = NULL,
+        last_ping_lon = NULL,
+        last_ping_at_sec = NULL,
+        updated_at = NOW()
+    WHERE match_id = p_match_id AND player_id = p_player_id;
+
+    SELECT COUNT(*) INTO v_remaining_runners
+    FROM public.match_players
+    WHERE match_id = p_match_id AND role = 'RUNNER' AND captured = FALSE AND COALESCE(extracted, FALSE) = FALSE;
+
+    IF v_remaining_runners = 0 THEN
+        UPDATE public.matches
+        SET status = 'FINISHED',
+            outcome = 'RUNNERS_WIN',
+            updated_at = NOW()
+        WHERE id = p_match_id;
+    END IF;
+
+    RETURN jsonb_build_object(
+        'ok', true,
+        'extracted', true,
+        'match_finished', (v_remaining_runners = 0)
+    );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.apply_extraction_phase_penalty(
+    p_match_id UUID,
+    p_player_id TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_match public.matches%ROWTYPE;
+    v_player public.match_players%ROWTYPE;
+    v_penalty_mode TEXT;
+    v_convert BOOLEAN := FALSE;
+    v_remaining_runners INTEGER;
+    v_extracted_runners INTEGER;
+BEGIN
+    PERFORM public.assert_actor_matches_auth(p_player_id);
+
+    SELECT * INTO v_match FROM public.matches WHERE id = p_match_id FOR UPDATE;
+    IF NOT FOUND OR v_match.status NOT IN ('HUNTING') THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'La partie n''est pas active.');
+    END IF;
+
+    SELECT * INTO v_player
+    FROM public.match_players
+    WHERE match_id = p_match_id AND player_id = p_player_id
+    FOR UPDATE;
+    IF NOT FOUND OR v_player.role <> 'RUNNER' OR v_player.captured OR COALESCE(v_player.extracted, FALSE) THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'Joueur non concerné.');
+    END IF;
+
+    v_penalty_mode := COALESCE(v_match.mode_options->>'extraction_penalty_mode', 'ELIMINATE');
+    v_convert := (v_penalty_mode = 'CONVERT_TO_HUNTER') OR v_match.captured_becomes_hunter;
+
+    IF v_convert THEN
+        UPDATE public.match_players
+        SET role = 'HUNTER',
+            captured = FALSE,
+            out_of_zone = FALSE,
+            secret_code = '',
+            last_ping_lat = NULL,
+            last_ping_lon = NULL,
+            last_ping_at_sec = NULL,
+            updated_at = NOW()
+        WHERE match_id = p_match_id AND player_id = p_player_id;
+    ELSE
+        UPDATE public.match_players
+        SET captured = TRUE,
+            out_of_zone = FALSE,
+            secret_code = '',
+            last_ping_lat = NULL,
+            last_ping_lon = NULL,
+            last_ping_at_sec = NULL,
+            updated_at = NOW()
+        WHERE match_id = p_match_id AND player_id = p_player_id;
+    END IF;
+
+    SELECT COUNT(*) INTO v_remaining_runners
+    FROM public.match_players
+    WHERE match_id = p_match_id AND role = 'RUNNER' AND captured = FALSE AND COALESCE(extracted, FALSE) = FALSE;
+
+    SELECT COUNT(*) INTO v_extracted_runners
+    FROM public.match_players
+    WHERE match_id = p_match_id AND COALESCE(extracted, FALSE) = TRUE;
+
+    IF v_remaining_runners = 0 THEN
+        UPDATE public.matches
+        SET status = 'FINISHED',
+            outcome = CASE WHEN v_extracted_runners > 0 THEN 'RUNNERS_WIN' ELSE 'HUNTERS_WIN' END,
+            last_captured_player_id = p_player_id,
+            updated_at = NOW()
+        WHERE id = p_match_id;
+    END IF;
+
+    RETURN jsonb_build_object(
+        'ok', true,
+        'converted_to_hunter', v_convert,
+        'match_finished', (v_remaining_runners = 0)
+    );
+END;
+$$;
+
+-- ============================================================================
 -- RPC Serveur 4 : Filtrage strict de visibilité côté serveur (anti-triche)
--- - Refuse tout lecteur inconnu hors LOBBY (corrige la fuite v_viewer_role IS NULL).
+-- - Refuse tout lecteur inconnu hors LOBBY.
 -- - Masque lat, lon, bearing_deg et accuracy_meters quand le joueur est caché.
--- - Expose le roster complet sans positions ni codes sur FINISHED / ABORTED.
+-- - En mode GRAND_HUNT, révèle la position LIVE des fuyards aux chasseurs
+--   uniquement pendant les 5 dernières minutes (secret_code reste masqué).
 -- ============================================================================
 DROP FUNCTION IF EXISTS public.get_visible_match_players(UUID, TEXT);
 DROP FUNCTION IF EXISTS public.get_visible_match_players(UUID, TEXT, BOOLEAN);
@@ -923,6 +1102,7 @@ RETURNS TABLE (
     is_ready BOOLEAN,
     secret_code TEXT,
     captured BOOLEAN,
+    extracted BOOLEAN,
     out_of_zone BOOLEAN,
     lat DOUBLE PRECISION,
     lon DOUBLE PRECISION,
@@ -938,15 +1118,18 @@ SET search_path = public
 AS $$
 DECLARE
     v_viewer_role TEXT;
-    v_match_status TEXT;
+    v_match public.matches%ROWTYPE;
+    v_elapsed INTEGER := 0;
+    v_final_live_sec INTEGER := 300;
+    v_grand_hunt_final_live BOOLEAN := FALSE;
 BEGIN
     PERFORM public.assert_actor_matches_auth(p_viewer_player_id);
 
-    SELECT m.status INTO v_match_status
+    SELECT * INTO v_match
     FROM public.matches m
     WHERE m.id = p_match_id;
 
-    IF v_match_status IS NULL THEN
+    IF NOT FOUND THEN
         RETURN;
     END IF;
 
@@ -954,9 +1137,16 @@ BEGIN
     FROM public.match_players mp
     WHERE mp.match_id = p_match_id AND mp.player_id = p_viewer_player_id;
 
-    -- Sécurité : un non-participant ne peut jamais lire les données d'une partie en cours ou terminée
-    IF v_viewer_role IS NULL AND v_match_status <> 'LOBBY' THEN
+    IF v_viewer_role IS NULL AND v_match.status <> 'LOBBY' THEN
         RETURN;
+    END IF;
+
+    IF v_match.started_at IS NOT NULL AND v_match.status = 'HUNTING' THEN
+        v_elapsed := GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW() - v_match.started_at)))::INTEGER);
+        IF COALESCE(v_match.game_mode, 'CLASSIC') = 'GRAND_HUNT' THEN
+            v_final_live_sec := GREATEST(60, COALESCE((v_match.mode_options->>'grand_hunt_final_live_seconds')::INTEGER, 300));
+            v_grand_hunt_final_live := (v_match.duration_seconds - v_elapsed) <= v_final_live_sec;
+        END IF;
     END IF;
 
     RETURN QUERY
@@ -969,63 +1159,76 @@ BEGIN
         mp.is_host,
         mp.is_ready,
         CASE
-            WHEN mp.player_id = p_viewer_player_id AND v_match_status IN ('PREPARATION', 'HUNTING')
+            WHEN mp.player_id = p_viewer_player_id AND v_match.status IN ('PREPARATION', 'HUNTING')
                 THEN mp.secret_code
             ELSE ''
         END AS secret_code,
         mp.captured,
+        COALESCE(mp.extracted, FALSE) AS extracted,
         CASE
-            WHEN v_match_status IN ('PREPARATION', 'HUNTING') AND mp.role = 'RUNNER' AND NOT mp.captured
+            WHEN v_match.status IN ('PREPARATION', 'HUNTING') AND mp.role = 'RUNNER' AND NOT mp.captured AND NOT COALESCE(mp.extracted, FALSE)
                 THEN mp.out_of_zone
             ELSE FALSE
         END AS out_of_zone,
         CASE
-            WHEN v_match_status IN ('LOBBY', 'FINISHED', 'ABORTED') THEN 0.0
+            WHEN v_match.status IN ('LOBBY', 'FINISHED', 'ABORTED') THEN 0.0
             WHEN mp.player_id = p_viewer_player_id THEN mp.lat
             WHEN v_viewer_role = 'RUNNER' AND mp.role = 'RUNNER' THEN mp.lat
-            WHEN v_viewer_role = 'HUNTER' AND (mp.role = 'HUNTER' OR (mp.role = 'RUNNER' AND NOT mp.captured AND mp.out_of_zone)) THEN mp.lat
+            WHEN v_viewer_role = 'HUNTER' AND (
+                mp.role = 'HUNTER'
+                OR (mp.role = 'RUNNER' AND NOT mp.captured AND NOT COALESCE(mp.extracted, FALSE) AND (mp.out_of_zone OR v_grand_hunt_final_live))
+            ) THEN mp.lat
             ELSE 0.0
         END AS lat,
         CASE
-            WHEN v_match_status IN ('LOBBY', 'FINISHED', 'ABORTED') THEN 0.0
+            WHEN v_match.status IN ('LOBBY', 'FINISHED', 'ABORTED') THEN 0.0
             WHEN mp.player_id = p_viewer_player_id THEN mp.lon
             WHEN v_viewer_role = 'RUNNER' AND mp.role = 'RUNNER' THEN mp.lon
-            WHEN v_viewer_role = 'HUNTER' AND (mp.role = 'HUNTER' OR (mp.role = 'RUNNER' AND NOT mp.captured AND mp.out_of_zone)) THEN mp.lon
+            WHEN v_viewer_role = 'HUNTER' AND (
+                mp.role = 'HUNTER'
+                OR (mp.role = 'RUNNER' AND NOT mp.captured AND NOT COALESCE(mp.extracted, FALSE) AND (mp.out_of_zone OR v_grand_hunt_final_live))
+            ) THEN mp.lon
             ELSE 0.0
         END AS lon,
         CASE
-            WHEN v_match_status IN ('LOBBY', 'FINISHED', 'ABORTED') THEN 0.0
+            WHEN v_match.status IN ('LOBBY', 'FINISHED', 'ABORTED') THEN 0.0
             WHEN mp.player_id = p_viewer_player_id THEN mp.bearing_deg
             WHEN v_viewer_role = 'RUNNER' AND mp.role = 'RUNNER' THEN mp.bearing_deg
-            WHEN v_viewer_role = 'HUNTER' AND (mp.role = 'HUNTER' OR (mp.role = 'RUNNER' AND NOT mp.captured AND mp.out_of_zone)) THEN mp.bearing_deg
+            WHEN v_viewer_role = 'HUNTER' AND (
+                mp.role = 'HUNTER'
+                OR (mp.role = 'RUNNER' AND NOT mp.captured AND NOT COALESCE(mp.extracted, FALSE) AND (mp.out_of_zone OR v_grand_hunt_final_live))
+            ) THEN mp.bearing_deg
             ELSE 0.0
         END AS bearing_deg,
         CASE
-            WHEN v_match_status IN ('LOBBY', 'FINISHED', 'ABORTED') THEN 0.0::REAL
+            WHEN v_match.status IN ('LOBBY', 'FINISHED', 'ABORTED') THEN 0.0::REAL
             WHEN mp.player_id = p_viewer_player_id THEN mp.accuracy_meters
             WHEN v_viewer_role = 'RUNNER' AND mp.role = 'RUNNER' THEN mp.accuracy_meters
-            WHEN v_viewer_role = 'HUNTER' AND (mp.role = 'HUNTER' OR (mp.role = 'RUNNER' AND NOT mp.captured AND mp.out_of_zone)) THEN mp.accuracy_meters
+            WHEN v_viewer_role = 'HUNTER' AND (
+                mp.role = 'HUNTER'
+                OR (mp.role = 'RUNNER' AND NOT mp.captured AND NOT COALESCE(mp.extracted, FALSE) AND (mp.out_of_zone OR v_grand_hunt_final_live))
+            ) THEN mp.accuracy_meters
             ELSE 0.0::REAL
         END AS accuracy_meters,
         CASE
-            WHEN v_match_status IN ('PREPARATION', 'HUNTING') AND v_viewer_role = 'HUNTER' AND mp.role = 'RUNNER' AND NOT mp.captured
+            WHEN v_match.status IN ('PREPARATION', 'HUNTING') AND v_viewer_role = 'HUNTER' AND mp.role = 'RUNNER' AND NOT mp.captured AND NOT COALESCE(mp.extracted, FALSE)
                 THEN mp.last_ping_lat
             ELSE NULL
         END AS last_ping_lat,
         CASE
-            WHEN v_match_status IN ('PREPARATION', 'HUNTING') AND v_viewer_role = 'HUNTER' AND mp.role = 'RUNNER' AND NOT mp.captured
+            WHEN v_match.status IN ('PREPARATION', 'HUNTING') AND v_viewer_role = 'HUNTER' AND mp.role = 'RUNNER' AND NOT mp.captured AND NOT COALESCE(mp.extracted, FALSE)
                 THEN mp.last_ping_lon
             ELSE NULL
         END AS last_ping_lon,
         CASE
-            WHEN v_match_status IN ('PREPARATION', 'HUNTING') AND v_viewer_role = 'HUNTER' AND mp.role = 'RUNNER' AND NOT mp.captured
+            WHEN v_match.status IN ('PREPARATION', 'HUNTING') AND v_viewer_role = 'HUNTER' AND mp.role = 'RUNNER' AND NOT mp.captured AND NOT COALESCE(mp.extracted, FALSE)
                 THEN mp.last_ping_at_sec
             ELSE NULL
         END AS last_ping_at_sec
     FROM public.match_players mp
     WHERE mp.match_id = p_match_id
       AND (
-          v_match_status IN ('LOBBY', 'FINISHED', 'ABORTED')
+          v_match.status IN ('LOBBY', 'FINISHED', 'ABORTED')
           OR mp.player_id = p_viewer_player_id
           OR v_viewer_role = 'HUNTER'
           OR (v_viewer_role = 'RUNNER' AND mp.role = 'RUNNER')
@@ -1204,6 +1407,7 @@ BEGIN
                 role = EXCLUDED.role,
                 secret_code = EXCLUDED.secret_code,
                 captured = FALSE,
+                extracted = FALSE,
                 out_of_zone = FALSE,
                 lat = EXCLUDED.lat,
                 lon = EXCLUDED.lon,
@@ -1216,6 +1420,7 @@ BEGIN
     ELSE
         UPDATE public.match_players
         SET captured = FALSE,
+            extracted = FALSE,
             out_of_zone = FALSE,
             last_ping_lat = NULL,
             last_ping_lon = NULL,
@@ -1237,9 +1442,9 @@ BEGIN
             WHEN (p_match_config->>'boundary_mode') IN ('NONE', 'CIRCLE', 'POLYGON') THEN p_match_config->>'boundary_mode'
             ELSE boundary_mode
         END,
-        initial_radius_meters = LEAST(GREATEST(50.0, COALESCE((p_match_config->>'initial_radius_meters')::DOUBLE PRECISION, initial_radius_meters)), 20000.0),
+        initial_radius_meters = LEAST(GREATEST(50.0, COALESCE((p_match_config->>'initial_radius_meters')::DOUBLE PRECISION, initial_radius_meters)), 50000.0),
         boundary_polygon = COALESCE(p_match_config->'boundary_polygon', boundary_polygon),
-        duration_seconds = LEAST(GREATEST(60, COALESCE((p_match_config->>'duration_seconds')::INTEGER, duration_seconds)), 7200),
+        duration_seconds = LEAST(GREATEST(60, COALESCE((p_match_config->>'duration_seconds')::INTEGER, duration_seconds)), 21600),
         head_start_seconds = LEAST(GREATEST(0, COALESCE((p_match_config->>'head_start_seconds')::INTEGER, head_start_seconds)), 900),
         ping_interval_seconds = LEAST(GREATEST(10, COALESCE((p_match_config->>'ping_interval_seconds')::INTEGER, ping_interval_seconds)), 900),
         shrinking_zone_enabled = COALESCE((p_match_config->>'shrinking_zone_enabled')::BOOLEAN, shrinking_zone_enabled),
@@ -1248,6 +1453,12 @@ BEGIN
         storm_shrink_percent = LEAST(GREATEST(5, COALESCE((p_match_config->>'storm_shrink_percent')::INTEGER, storm_shrink_percent)), 30),
         storm_min_radius_meters = LEAST(GREATEST(30.0, COALESCE((p_match_config->>'storm_min_radius_meters')::DOUBLE PRECISION, storm_min_radius_meters)), 10000.0),
         captured_becomes_hunter = COALESCE((p_match_config->>'captured_becomes_hunter')::BOOLEAN, captured_becomes_hunter),
+        game_mode = CASE
+            WHEN (p_match_config->>'game_mode') IN ('CLASSIC', 'ZOMBIE', 'STORM', 'EXTRACTION', 'GRAND_HUNT') THEN p_match_config->>'game_mode'
+            ELSE game_mode
+        END,
+        mode_seed = COALESCE((p_match_config->>'mode_seed')::INTEGER, mode_seed),
+        mode_options = COALESCE(p_match_config->'mode_options', mode_options),
         updated_at = v_now
     WHERE id = p_match_id;
 
@@ -1291,6 +1502,7 @@ BEGIN
     UPDATE public.match_players
     SET is_ready = is_host,
         captured = FALSE,
+        extracted = FALSE,
         out_of_zone = FALSE,
         secret_code = '',
         last_ping_lat = NULL,
@@ -1326,6 +1538,7 @@ DECLARE
     v_match public.matches%ROWTYPE;
     v_remaining_total INTEGER;
     v_runners INTEGER;
+    v_extracted INTEGER;
     v_hunters INTEGER;
 BEGIN
     PERFORM public.assert_actor_matches_auth(p_player_id);
@@ -1358,7 +1571,11 @@ BEGIN
 
         SELECT COUNT(*) INTO v_runners
         FROM public.match_players
-        WHERE match_id = p_match_id AND role = 'RUNNER' AND captured = FALSE;
+        WHERE match_id = p_match_id AND role = 'RUNNER' AND captured = FALSE AND COALESCE(extracted, FALSE) = FALSE;
+
+        SELECT COUNT(*) INTO v_extracted
+        FROM public.match_players
+        WHERE match_id = p_match_id AND COALESCE(extracted, FALSE) = TRUE;
 
         SELECT COUNT(*) INTO v_hunters
         FROM public.match_players
@@ -1366,9 +1583,16 @@ BEGIN
 
         IF v_runners = 0 THEN
             UPDATE public.matches
-            SET status = 'FINISHED', outcome = 'HUNTERS_WIN', updated_at = NOW()
+            SET status = 'FINISHED',
+                outcome = CASE WHEN v_extracted > 0 THEN 'RUNNERS_WIN' ELSE 'HUNTERS_WIN' END,
+                updated_at = NOW()
             WHERE id = p_match_id;
-            RETURN jsonb_build_object('ok', true, 'finished', true, 'closed', false, 'outcome', 'HUNTERS_WIN');
+            RETURN jsonb_build_object(
+                'ok', true,
+                'finished', true,
+                'closed', false,
+                'outcome', CASE WHEN v_extracted > 0 THEN 'RUNNERS_WIN' ELSE 'HUNTERS_WIN' END
+            );
         ELSIF v_hunters = 0 THEN
             UPDATE public.matches
             SET status = 'FINISHED', outcome = 'RUNNERS_WIN', updated_at = NOW()
@@ -1403,6 +1627,8 @@ DECLARE
     v_players JSONB;
     v_total_players INTEGER := 0;
     v_send_match_row BOOLEAN;
+    v_final_live_sec INTEGER := 300;
+    v_is_grand_hunt_final_live BOOLEAN := FALSE;
 BEGIN
     PERFORM public.assert_actor_matches_auth(p_viewer_player_id);
 
@@ -1422,6 +1648,10 @@ BEGIN
 
     IF v_match.started_at IS NOT NULL AND v_match.status IN ('PREPARATION', 'HUNTING', 'FINISHED') THEN
         v_elapsed := GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW() - v_match.started_at)))::INTEGER);
+        IF v_match.status = 'HUNTING' AND COALESCE(v_match.game_mode, 'CLASSIC') = 'GRAND_HUNT' THEN
+            v_final_live_sec := GREATEST(60, COALESCE((v_match.mode_options->>'grand_hunt_final_live_seconds')::INTEGER, 300));
+            v_is_grand_hunt_final_live := (v_match.duration_seconds - v_elapsed) <= v_final_live_sec;
+        END IF;
     END IF;
 
     v_send_match_row := COALESCE(p_include_match_row, TRUE) OR v_match.status = 'LOBBY';
@@ -1442,6 +1672,7 @@ BEGIN
         'outcome', v_match.outcome,
         'last_captured_player_id', v_match.last_captured_player_id,
         'server_elapsed_sec', v_elapsed,
+        'is_grand_hunt_final_live', v_is_grand_hunt_final_live,
         'match_row', CASE WHEN v_send_match_row THEN to_jsonb(v_match) ELSE NULL END,
         'players', v_players
     );
@@ -1568,6 +1799,8 @@ BEGIN
               'finish_match_on_server',
               'submit_capture_by_code',
               'refresh_runner_pings',
+              'complete_runner_extraction',
+              'apply_extraction_phase_penalty',
               'get_visible_match_players',
               'leave_lobby_and_transfer_host',
               'start_match_on_server',

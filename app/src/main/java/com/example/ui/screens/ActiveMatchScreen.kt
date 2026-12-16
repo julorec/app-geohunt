@@ -142,18 +142,19 @@ fun ActiveMatchScreen(
                 human?.position,
                 human?.outOfZone,
                 human?.role,
+                human?.extracted,
                 state.config.boundaryMode,
-                state.config.center,
+                state.activeZoneCenter,
                 state.currentZoneRadiusMeters,
                 state.config.boundaryPolygon,
                 compassHeadingDeg
             ) {
-                if (human != null && human.role == PlayerRole.RUNNER && !human.captured && human.outOfZone) {
+                if (human != null && human.role == PlayerRole.RUNNER && !human.captured && !human.extracted && human.outOfZone) {
                     when (state.config.boundaryMode) {
                         PlayBoundaryMode.CIRCLE -> {
-                            val distFromCenter = GeoUtils.distanceMeters(human.position, state.config.center)
+                            val distFromCenter = GeoUtils.distanceMeters(human.position, state.activeZoneCenter)
                             val outside = (distFromCenter - state.currentZoneRadiusMeters).coerceAtLeast(0.0)
-                            val bearingToZone = GeoUtils.bearingDegrees(human.position, state.config.center)
+                            val bearingToZone = GeoUtils.bearingDegrees(human.position, state.activeZoneCenter)
                             val rel = (((bearingToZone - compassHeadingDeg) % 360.0) + 360.0) % 360.0
                             outside to rel.toFloat()
                         }
@@ -177,11 +178,32 @@ fun ActiveMatchScreen(
                 }
             }
 
+            val (nextExtDistMeters, nextExtBearingRelDeg) = remember(
+                human?.position,
+                state.extractionState?.nextZoneCenter,
+                state.extractionState?.zoneRadiusMeters,
+                compassHeadingDeg
+            ) {
+                val targetCenter = state.extractionState?.nextZoneCenter
+                if (human != null && targetCenter != null) {
+                    val distToCenter = GeoUtils.distanceMeters(human.position, targetCenter)
+                    val radius = state.extractionState?.zoneRadiusMeters ?: 120.0
+                    val distToEdge = (distToCenter - radius).coerceAtLeast(0.0)
+                    val bearing = GeoUtils.bearingDegrees(human.position, targetCenter)
+                    val rel = (((bearing - compassHeadingDeg) % 360.0) + 360.0) % 360.0
+                    distToEdge to rel.toFloat()
+                } else {
+                    null to null
+                }
+            }
+
             TopTacticalHud(
                 state = state,
                 onQuit = { showQuitScreen = true },
                 outOfZoneDistanceMeters = outOfZoneDistMeters,
                 returnBearingRelativeDeg = returnBearingRelDeg,
+                nextExtractionZoneDistanceMeters = nextExtDistMeters,
+                nextExtractionZoneBearingRelativeDeg = nextExtBearingRelDeg,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
@@ -204,6 +226,7 @@ fun ActiveMatchScreen(
 
             val showBigBrotherOutOfZone = human?.role == PlayerRole.RUNNER &&
                 !human.captured &&
+                !human.extracted &&
                 human.outOfZone &&
                 state.phase != MatchPhase.FINISHED
             OutOfZoneBigBrotherOverlay(

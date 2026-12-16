@@ -71,6 +71,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.domain.ExtractionSubPhase
+import com.example.domain.GameMode
 import com.example.domain.GeoPoint
 import com.example.domain.GeoUtils
 import com.example.domain.LiveMatchState
@@ -84,8 +86,10 @@ import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.RadarSlate
 import com.example.ui.theme.RunnerEmerald
 import com.example.ui.theme.RunnerEmeraldContainer
+import com.example.ui.theme.SparkGold
 import com.example.ui.theme.SurfaceBorder
 import com.example.ui.theme.TacticalAmber
+import com.example.ui.theme.TelemetryCyan
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import java.util.Locale
@@ -295,6 +299,31 @@ fun TacticalMatchMap(
                 }
             }
     ) {
+        val agentsById = remember(matchState.agents) { matchState.agents.associateBy { it.id } }
+        val latestPings = remember(matchState.pings, agentsById, human?.role, matchState.isGrandHuntFinalLive) {
+            if (!MapVisibilityPolicy.areRunnerPingsVisible(human?.role)) {
+                emptyList()
+            } else {
+                matchState.pings
+                    .filter { ping ->
+                        val runner = agentsById[ping.agentId]
+                        runner != null &&
+                            runner.role == PlayerRole.RUNNER &&
+                            !runner.captured &&
+                            !runner.extracted &&
+                            (!matchState.isGrandHuntFinalLive || ping.isOutOfZoneAlert)
+                    }
+                    .sortedByDescending { it.emittedAtSecond }
+                    .distinctBy { it.agentId }
+            }
+        }
+        val blurredPings = remember(latestPings) {
+            latestPings.filter { it.blurRadiusMeters >= 5.0 && !it.isOutOfZoneAlert }
+        }
+        val exactPings = remember(latestPings) {
+            latestPings.filter { it.blurRadiusMeters < 5.0 || it.isOutOfZoneAlert }
+        }
+
         Canvas(modifier = Modifier.fillMaxSize()) {
             val _tickTrigger = tileTick
 
@@ -328,14 +357,21 @@ fun TacticalMatchMap(
             )
 
             // 2. Limite de zone (halo adaptatif jour/nuit + contour net)
+            val extState = matchState.extractionState
+            val isExtractionMode = matchState.config.gameMode == GameMode.EXTRACTION && extState != null
             when (matchState.config.boundaryMode) {
                 PlayBoundaryMode.NONE -> Unit
                 PlayBoundaryMode.CIRCLE -> {
-                    val zoneCenterPx = toCanvasScreen(matchState.config.center)
+                    val zoneCenterPx = toCanvasScreen(matchState.activeZoneCenter)
                     val zoneRadiusPx = metersToPx(matchState.currentZoneRadiusMeters)
+                    val activeStrokeColor = when {
+                        isExtractionMode && extState?.isFinalZone == true -> SparkGold
+                        isExtractionMode -> TelemetryCyan
+                        else -> zoneEmerald
+                    }
 
                     drawCircle(
-                        color = zoneEmerald.copy(alpha = if (isNightMap) 0.11f else 0.08f),
+                        color = activeStrokeColor.copy(alpha = if (isNightMap) 0.13f else 0.09f),
                         radius = zoneRadiusPx,
                         center = zoneCenterPx
                     )
@@ -346,13 +382,60 @@ fun TacticalMatchMap(
                         style = Stroke(width = 6.dp.toPx())
                     )
                     drawCircle(
-                        color = zoneEmerald,
+                        color = activeStrokeColor,
                         radius = zoneRadiusPx,
                         center = zoneCenterPx,
                         style = Stroke(width = 3.2.dp.toPx())
                     )
 
-                    if (matchState.config.shrinkingZoneEnabled && matchState.nextZoneRadiusMeters < matchState.currentZoneRadiusMeters - 5.0) {
+                    if (isExtractionMode && extState?.subPhase == ExtractionSubPhase.TRANSITION && extState.nextZoneCenter != null) {
+                        val nextCenterPx = toCanvasScreen(extState.nextZoneCenter)
+                        val nextRadiusPx = metersToPx(extState.zoneRadiusMeters)
+                        val nextIsFinal = extState.currentPhaseIndex + 1 >= extState.totalPhases - 1
+                        val nextColor = if (nextIsFinal) SparkGold else TelemetryCyan
+
+                        drawLine(
+                            color = zoneHalo,
+                            start = zoneCenterPx,
+                            end = nextCenterPx,
+                            strokeWidth = 4.5.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 14f), 0f),
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = nextColor,
+                            start = zoneCenterPx,
+                            end = nextCenterPx,
+                            strokeWidth = 2.4.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 14f), 0f),
+                            cap = StrokeCap.Round
+                        )
+                        drawCircle(
+                            color = nextColor.copy(alpha = if (isNightMap) 0.16f else 0.11f),
+                            radius = nextRadiusPx,
+                            center = nextCenterPx
+                        )
+                        drawCircle(
+                            color = zoneHalo,
+                            radius = nextRadiusPx,
+                            center = nextCenterPx,
+                            style = Stroke(
+                                width = 5.dp.toPx(),
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f), 0f)
+                            )
+                        )
+                        drawCircle(
+                            color = nextColor,
+                            radius = nextRadiusPx,
+                            center = nextCenterPx,
+                            style = Stroke(
+                                width = 3.dp.toPx(),
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f), 0f)
+                            )
+                        )
+                        drawCircle(color = zoneHalo, radius = 8.dp.toPx(), center = nextCenterPx)
+                        drawCircle(color = nextColor, radius = 5.dp.toPx(), center = nextCenterPx)
+                    } else if (matchState.config.shrinkingZoneEnabled && matchState.nextZoneRadiusMeters < matchState.currentZoneRadiusMeters - 5.0) {
                         val nextPx = metersToPx(matchState.nextZoneRadiusMeters)
                         drawCircle(
                             color = zoneHalo,
@@ -401,25 +484,78 @@ fun TacticalMatchMap(
                     }
                 }
             }
-        }
 
-        // 3. Pings fixes des fuyards (pour les chasseurs uniquement — AUCUN effacement progressif)
-        val agentsById = remember(matchState.agents) { matchState.agents.associateBy { it.id } }
-        val latestPings = remember(matchState.pings, agentsById, human?.role) {
-            if (!MapVisibilityPolicy.areRunnerPingsVisible(human?.role)) {
-                emptyList()
-            } else {
-                matchState.pings
-                    .filter { ping ->
-                        val runner = agentsById[ping.agentId]
-                        runner != null && runner.role == PlayerRole.RUNNER && !runner.captured
-                    }
-                    .sortedByDescending { it.emittedAtSecond }
-                    .distinctBy { it.agentId }
+            // 2b. Disques radar flous (Mode Traque grande échelle)
+            blurredPings.forEach { ping ->
+                val diskCenter = toCanvasScreen(ping.position)
+                val diskRadiusPx = metersToPx(ping.blurRadiusMeters).coerceAtLeast(18.dp.toPx())
+                drawCircle(
+                    color = TacticalAmber.copy(alpha = if (isNightMap) 0.19f else 0.15f),
+                    radius = diskRadiusPx,
+                    center = diskCenter
+                )
+                drawCircle(
+                    color = zoneHalo,
+                    radius = diskRadiusPx,
+                    center = diskCenter,
+                    style = Stroke(
+                        width = 4.4.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
+                    )
+                )
+                drawCircle(
+                    color = TacticalAmber,
+                    radius = diskRadiusPx,
+                    center = diskCenter,
+                    style = Stroke(
+                        width = 2.4.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
+                    )
+                )
             }
         }
-        if (mapSize.width > 0 && latestPings.isNotEmpty()) {
-            latestPings.forEach { ping ->
+
+        // 3a. Badges pour les pings flous (Grand Hunt)
+        if (mapSize.width > 0 && blurredPings.isNotEmpty()) {
+            blurredPings.forEach { ping ->
+                val pt = toScreen(ping.position)
+                val label = "${ping.callsign} · ±${GeoUtils.formatDistance(ping.blurRadiusMeters)}"
+                val badgeWidthDp = 156.dp
+                val halfWidthPx = with(density) { (badgeWidthDp / 2f).toPx() }
+                val halfHeightPx = with(density) { 14.dp.toPx() }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .width(badgeWidthDp)
+                        .offset {
+                            IntOffset(
+                                x = (pt.x - halfWidthPx).roundToInt(),
+                                y = (pt.y - halfHeightPx).roundToInt()
+                            )
+                        }
+                ) {
+                    Surface(
+                        color = ObsidianBg.copy(alpha = 0.90f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.border(1.3.dp, TacticalAmber.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TacticalAmber,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3b. Pings fixes précis des fuyards (chasseurs uniquement)
+        if (mapSize.width > 0 && exactPings.isNotEmpty()) {
+            exactPings.forEach { ping ->
                 val runner = agentsById[ping.agentId]
                 val pt = toScreen(ping.position)
                 val borderColor = if (ping.isOutOfZoneAlert) HunterCrimson else TacticalAmber
@@ -435,9 +571,13 @@ fun TacticalMatchMap(
         }
 
         // 4. Joueurs visibles en direct (photo de profil + pseudo fixe)
-        val visibleAgents = remember(matchState.agents, human) {
+        val visibleAgents = remember(matchState.agents, human, matchState.isGrandHuntFinalLive) {
             matchState.agents.filter {
-                MapVisibilityPolicy.isAgentVisibleToViewer(viewer = human, target = it) &&
+                MapVisibilityPolicy.isAgentVisibleToViewer(
+                    viewer = human,
+                    target = it,
+                    isGrandHuntFinalLive = matchState.isGrandHuntFinalLive
+                ) &&
                     (it.position.latitude != 0.0 || it.position.longitude != 0.0)
             }
         }
@@ -857,7 +997,10 @@ fun PlayBoundaryEditorMap(
     tileManager: OsmTileManager,
     osmTilesEnabled: Boolean,
     onMapTap: (GeoPoint) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isExtractionMode: Boolean = false,
+    extractionZones: List<GeoPoint> = emptyList(),
+    extractionZoneRadiusMeters: Double = 120.0
 ) {
     val tileTick by tileManager.tileUpdateTick.collectAsStateWithLifecycle()
     var cameraCenter by remember { mutableStateOf(center) }
@@ -881,15 +1024,18 @@ fun PlayBoundaryEditorMap(
     )
     val activeRotationDeg = if (isGesturingRotation) targetRotationDeg else animatedRotationDeg
 
-    LaunchedEffect(center, boundaryMode) {
-        if (boundaryMode != PlayBoundaryMode.POLYGON || polygonVertices.isEmpty()) {
+    LaunchedEffect(center, boundaryMode, isExtractionMode) {
+        if (!isExtractionMode && (boundaryMode != PlayBoundaryMode.POLYGON || polygonVertices.isEmpty())) {
+            cameraCenter = center
+        } else if (isExtractionMode && extractionZones.isEmpty()) {
             cameraCenter = center
         }
     }
 
-    LaunchedEffect(radiusMeters, boundaryMode) {
-        if (boundaryMode == PlayBoundaryMode.CIRCLE && radiusMeters > 0.0) {
+    LaunchedEffect(radiusMeters, boundaryMode, isExtractionMode) {
+        if (!isExtractionMode && boundaryMode == PlayBoundaryMode.CIRCLE && radiusMeters > 0.0) {
             val targetZoom = when {
+                radiusMeters >= 30_000.0 -> 8.6
                 radiusMeters >= 15_000.0 -> 9.6
                 radiusMeters >= 10_000.0 -> 10.2
                 radiusMeters >= 5_000.0 -> 11.2
@@ -1009,7 +1155,60 @@ fun PlayBoundaryEditorMap(
                 isNightMode = isNightMap
             )
 
-            when (boundaryMode) {
+            if (isExtractionMode) {
+                val extRadPx = metersToPx(extractionZoneRadiusMeters)
+                // Lignes de transition en pointillés entre zones consécutives
+                for (i in 0 until (extractionZones.size - 1)) {
+                    val startPt = toScreen(extractionZones[i])
+                    val endPt = toScreen(extractionZones[i + 1])
+                    drawLine(
+                        color = zoneHalo,
+                        start = startPt,
+                        end = endPt,
+                        strokeWidth = 4.5.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 12f), 0f),
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = TelemetryCyan,
+                        start = startPt,
+                        end = endPt,
+                        strokeWidth = 2.4.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 12f), 0f),
+                        cap = StrokeCap.Round
+                    )
+                }
+                extractionZones.forEachIndexed { idx, zoneCenter ->
+                    val pt = toScreen(zoneCenter)
+                    val isLast = idx == extractionZones.lastIndex && extractionZones.size >= 2
+                    val zoneColor = if (isLast) SparkGold else TelemetryCyan
+                    drawCircle(
+                        color = zoneColor.copy(alpha = if (isNightMap) 0.16f else 0.12f),
+                        radius = extRadPx,
+                        center = pt,
+                        style = Fill
+                    )
+                    drawCircle(
+                        color = zoneHalo,
+                        radius = extRadPx,
+                        center = pt,
+                        style = Stroke(width = 5.dp.toPx())
+                    )
+                    drawCircle(
+                        color = zoneColor,
+                        radius = extRadPx,
+                        center = pt,
+                        style = Stroke(width = 2.8.dp.toPx())
+                    )
+                    drawCircle(color = zoneHalo, radius = 8.dp.toPx(), center = pt)
+                    drawCircle(color = zoneColor, radius = 5.5.dp.toPx(), center = pt)
+                }
+                if (extractionZones.isEmpty()) {
+                    val pt = toScreen(center)
+                    drawCircle(color = TelemetryCyan.copy(alpha = 0.2f), radius = extRadPx, center = pt)
+                    drawCircle(color = TelemetryCyan, radius = extRadPx, center = pt, style = Stroke(width = 2.5.dp.toPx()))
+                }
+            } else when (boundaryMode) {
                 PlayBoundaryMode.NONE -> {
                     val pt = toScreen(center)
                     drawCircle(color = zoneEmerald.copy(alpha = 0.22f), radius = 15.dp.toPx(), center = pt)
@@ -1074,6 +1273,52 @@ fun PlayBoundaryEditorMap(
                             color = if (idx == 0) stormAmber else zoneEmerald,
                             radius = 5.8.dp.toPx(),
                             center = pt
+                        )
+                    }
+                }
+            }
+        }
+
+        if (isExtractionMode && canvasSize.width > 0f && extractionZones.isNotEmpty()) {
+            val (centerWorldX, centerWorldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom, tileBasePx)
+            extractionZones.forEachIndexed { idx, zonePt ->
+                val (wx, wy) = GeoUtils.latLonToWorldPixel(zonePt, zoom, tileBasePx)
+                val screenPt = worldOffsetToRotatedScreen(
+                    worldDx = wx - centerWorldX,
+                    worldDy = wy - centerWorldY,
+                    screenWidth = canvasSize.width,
+                    screenHeight = canvasSize.height,
+                    rotationDeg = activeRotationDeg
+                )
+                val isLast = idx == extractionZones.lastIndex && extractionZones.size >= 2
+                val badgeColor = if (isLast) SparkGold else TelemetryCyan
+                val label = if (isLast) "FINALE" else "Z${idx + 1}"
+                val halfW = with(density) { 34.dp.toPx() }
+                val offsetY = with(density) { 26.dp.toPx() }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .width(68.dp)
+                        .offset {
+                            IntOffset(
+                                x = (screenPt.x - halfW).roundToInt(),
+                                y = (screenPt.y - offsetY).roundToInt()
+                            )
+                        }
+                ) {
+                    Surface(
+                        color = ObsidianBg.copy(alpha = 0.90f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.border(1.2.dp, badgeColor, RoundedCornerShape(8.dp))
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = badgeColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }

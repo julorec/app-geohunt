@@ -17,20 +17,30 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AddLocationAlt
+import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsRun
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Thunderstorm
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -46,6 +56,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.domain.ExtractionPenaltyMode
+import com.example.domain.ExtractionPlacementMode
 import com.example.domain.GameMode
 import com.example.domain.GeoUtils
 import com.example.domain.LobbyPlayer
@@ -59,9 +71,11 @@ import com.example.ui.theme.ElevatedSlate
 import com.example.ui.theme.HunterCrimson
 import com.example.ui.theme.HunterCrimsonContainer
 import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.RadarSlate
 import com.example.ui.theme.RunnerEmerald
 import com.example.ui.theme.RunnerEmeraldContainer
+import com.example.ui.theme.SparkGold
 import com.example.ui.theme.StormViolet
 import com.example.ui.theme.StormVioletContainer
 import com.example.ui.theme.SurfaceBorder
@@ -224,10 +238,16 @@ internal fun SalonSettingsCard(
     onDurationChange: (Int) -> Unit,
     onHeadStartChange: (Int) -> Unit
 ) {
+    val isGrandHunt = config.gameMode == GameMode.GRAND_HUNT
+    val isExtraction = config.gameMode == GameMode.EXTRACTION
     val pingStops = MatchLimits.PING_INTERVAL_STOPS
     val pingIndex = MatchLimits.nearestIntStopIndex(pingStops, config.pingIntervalSeconds)
 
-    val durationStops = MatchLimits.DURATION_MINUTES_STOPS
+    val durationStops = if (isGrandHunt) {
+        MatchLimits.GRAND_HUNT_DURATION_MINUTES_STOPS
+    } else {
+        MatchLimits.DURATION_MINUTES_STOPS
+    }
     val durationMin = (config.durationSeconds / 60).coerceIn(durationStops.first(), durationStops.last())
     val durationIndex = MatchLimits.nearestIntStopIndex(durationStops, durationMin)
 
@@ -242,23 +262,25 @@ internal fun SalonSettingsCard(
             .border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp))
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            SalonSliderSetting(
-                icon = Icons.Default.Visibility,
-                iconTint = TacticalAmber,
-                iconBg = TacticalAmberContainer,
-                title = "Intervalle de révélation",
-                valueText = MatchLimits.formatIntervalShort(config.pingIntervalSeconds),
-                value = pingIndex.toFloat(),
-                range = 0f..(pingStops.lastIndex.toFloat()),
-                steps = (pingStops.size - 2).coerceAtLeast(0),
-                enabled = config.isHost,
-                onValueChange = { raw ->
-                    val idx = raw.roundToInt().coerceIn(0, pingStops.lastIndex)
-                    onPingIntervalChange(pingStops[idx])
-                }
-            )
+            if (!isGrandHunt) {
+                SalonSliderSetting(
+                    icon = Icons.Default.Visibility,
+                    iconTint = TacticalAmber,
+                    iconBg = TacticalAmberContainer,
+                    title = if (isExtraction) "Intervalle de ping (3 par zone)" else "Intervalle de révélation",
+                    valueText = MatchLimits.formatIntervalShort(config.pingIntervalSeconds),
+                    value = pingIndex.toFloat(),
+                    range = 0f..(pingStops.lastIndex.toFloat()),
+                    steps = (pingStops.size - 2).coerceAtLeast(0),
+                    enabled = config.isHost,
+                    onValueChange = { raw ->
+                        val idx = raw.roundToInt().coerceIn(0, pingStops.lastIndex)
+                        onPingIntervalChange(pingStops[idx])
+                    }
+                )
 
-            HorizontalDivider(color = SurfaceBorder)
+                HorizontalDivider(color = SurfaceBorder)
+            }
 
             val durationDisplay = if (durationMin >= 60 && durationMin % 60 == 0) {
                 "${durationMin / 60} h"
@@ -269,9 +291,9 @@ internal fun SalonSettingsCard(
             }
             SalonSliderSetting(
                 icon = Icons.Default.Timer,
-                iconTint = RunnerEmerald,
-                iconBg = RunnerEmeraldContainer,
-                title = "Durée de la partie",
+                iconTint = if (isGrandHunt) TacticalAmber else RunnerEmerald,
+                iconBg = if (isGrandHunt) TacticalAmberContainer else RunnerEmeraldContainer,
+                title = if (isGrandHunt) "Durée de la traque (1 h min)" else "Durée de la partie",
                 valueText = durationDisplay,
                 value = durationIndex.toFloat(),
                 range = 0f..(durationStops.lastIndex.toFloat()),
@@ -307,13 +329,30 @@ internal fun SalonSettingsCard(
 @Composable
 internal fun SalonGameModeCard(
     config: MatchConfig,
+    isGeneratingExtractionZones: Boolean = false,
+    extractionZoneGenStatus: String? = null,
     onGameModeChange: (GameMode) -> Unit,
     onStormShrinkModeChange: (StormShrinkMode) -> Unit,
     onStormWaveIntervalChange: (Int) -> Unit,
     onStormShrinkPercentChange: (Int) -> Unit,
-    onStormMinRadiusChange: (Double) -> Unit
+    onStormMinRadiusChange: (Double) -> Unit,
+    onExtractionPhaseCountChange: (Int) -> Unit = {},
+    onExtractionZoneRadiusChange: (Double) -> Unit = {},
+    onExtractionTransitionChange: (Int) -> Unit = {},
+    onExtractionHoldChange: (Int) -> Unit = {},
+    onExtractionPenaltyModeChange: (ExtractionPenaltyMode) -> Unit = {},
+    onExtractionPlacementModeChange: (ExtractionPlacementMode) -> Unit = {},
+    onExtractionInterZoneDistanceChange: (Double) -> Unit = {},
+    onGenerateRandomizedExtractionZones: () -> Unit = {},
+    onOpenBoundaryEditor: () -> Unit = {},
+    onGrandHuntInitialBlurChange: (Double) -> Unit = {},
+    onGrandHuntStartPingChange: (Int) -> Unit = {},
+    onGrandHuntEndPingChange: (Int) -> Unit = {}
 ) {
     val activeGameMode = config.gameMode
+    val topModes = listOf(GameMode.CLASSIC, GameMode.ZOMBIE, GameMode.STORM)
+    val bottomModes = listOf(GameMode.EXTRACTION, GameMode.GRAND_HUNT)
+
     Surface(
         color = RadarSlate,
         shape = RoundedCornerShape(14.dp),
@@ -325,48 +364,32 @@ internal fun SalonGameModeCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                GameMode.entries.forEach { mode ->
-                    val selected = activeGameMode == mode
-                    val (modeIcon, modeAccent, modeContainer) = when (mode) {
-                        GameMode.CLASSIC -> Triple(Icons.Default.Shield, RunnerEmerald, RunnerEmeraldContainer)
-                        GameMode.ZOMBIE -> Triple(Icons.Default.SwapHoriz, HunterCrimson, HunterCrimsonContainer)
-                        GameMode.STORM -> Triple(Icons.Default.Thunderstorm, StormViolet, StormVioletContainer)
-                    }
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 92.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (selected) modeContainer else ElevatedSlate)
-                            .border(
-                                width = if (selected) 1.8.dp else 1.dp,
-                                color = if (selected) modeAccent else SurfaceBorder,
-                                shape = RoundedCornerShape(16.dp)
-                            )
-                            .clickable(enabled = config.isHost) { onGameModeChange(mode) }
-                            .padding(horizontal = 8.dp, vertical = 14.dp)
-                            .testTag("salon_game_mode_${mode.name.lowercase()}"),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = modeIcon,
-                            contentDescription = mode.labelFr,
-                            tint = if (selected) modeAccent else TextSecondary,
-                            modifier = Modifier.size(26.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    topModes.forEach { mode ->
+                        GameModeTile(
+                            mode = mode,
+                            selected = activeGameMode == mode,
+                            enabled = config.isHost,
+                            onClick = { onGameModeChange(mode) },
+                            modifier = Modifier.weight(1f)
                         )
-                        Text(
-                            text = mode.labelFr,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                            color = if (selected) modeAccent else TextPrimary,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    bottomModes.forEach { mode ->
+                        GameModeTile(
+                            mode = mode,
+                            selected = activeGameMode == mode,
+                            enabled = config.isHost,
+                            onClick = { onGameModeChange(mode) },
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
@@ -376,6 +399,8 @@ internal fun SalonGameModeCard(
                 GameMode.CLASSIC -> RunnerEmerald to RunnerEmeraldContainer
                 GameMode.ZOMBIE -> HunterCrimson to HunterCrimsonContainer
                 GameMode.STORM -> StormViolet to StormVioletContainer
+                GameMode.EXTRACTION -> TelemetryCyan to TelemetryCyanContainer
+                GameMode.GRAND_HUNT -> TacticalAmber to TacticalAmberContainer
             }
             Surface(
                 color = activeContainer.copy(alpha = 0.55f),
@@ -510,8 +535,487 @@ internal fun SalonGameModeCard(
                         }
                     )
                 }
+            } else if (activeGameMode == GameMode.EXTRACTION) {
+                HorizontalDivider(color = SurfaceBorder)
+                ExtractionModeSettingsSection(
+                    config = config,
+                    isGeneratingExtractionZones = isGeneratingExtractionZones,
+                    extractionZoneGenStatus = extractionZoneGenStatus,
+                    onPhaseCountChange = onExtractionPhaseCountChange,
+                    onZoneRadiusChange = onExtractionZoneRadiusChange,
+                    onTransitionChange = onExtractionTransitionChange,
+                    onHoldChange = onExtractionHoldChange,
+                    onPenaltyModeChange = onExtractionPenaltyModeChange,
+                    onPlacementModeChange = onExtractionPlacementModeChange,
+                    onInterZoneDistanceChange = onExtractionInterZoneDistanceChange,
+                    onGenerateRandomizedZones = onGenerateRandomizedExtractionZones,
+                    onOpenMapPlacement = onOpenBoundaryEditor
+                )
+            } else if (activeGameMode == GameMode.GRAND_HUNT) {
+                HorizontalDivider(color = SurfaceBorder)
+                GrandHuntModeSettingsSection(
+                    config = config,
+                    onInitialBlurChange = onGrandHuntInitialBlurChange,
+                    onStartPingChange = onGrandHuntStartPingChange,
+                    onEndPingChange = onGrandHuntEndPingChange
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun GameModeTile(
+    mode: GameMode,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val (modeIcon, modeAccent, modeContainer) = when (mode) {
+        GameMode.CLASSIC -> Triple(Icons.Default.Shield, RunnerEmerald, RunnerEmeraldContainer)
+        GameMode.ZOMBIE -> Triple(Icons.Default.SwapHoriz, HunterCrimson, HunterCrimsonContainer)
+        GameMode.STORM -> Triple(Icons.Default.Thunderstorm, StormViolet, StormVioletContainer)
+        GameMode.EXTRACTION -> Triple(Icons.Default.Flag, TelemetryCyan, TelemetryCyanContainer)
+        GameMode.GRAND_HUNT -> Triple(Icons.Default.Radar, TacticalAmber, TacticalAmberContainer)
+    }
+    Column(
+        modifier = modifier
+            .defaultMinSize(minHeight = 84.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) modeContainer else ElevatedSlate)
+            .border(
+                width = if (selected) 1.8.dp else 1.dp,
+                color = if (selected) modeAccent else SurfaceBorder,
+                shape = RoundedCornerShape(16.dp)
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 12.dp)
+            .testTag("salon_game_mode_${mode.name.lowercase()}"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Icon(
+            imageVector = modeIcon,
+            contentDescription = mode.labelFr,
+            tint = if (selected) modeAccent else TextSecondary,
+            modifier = Modifier.size(24.dp)
+        )
+        Text(
+            text = mode.labelFr,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            color = if (selected) modeAccent else TextPrimary,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun ExtractionModeSettingsSection(
+    config: MatchConfig,
+    isGeneratingExtractionZones: Boolean,
+    extractionZoneGenStatus: String?,
+    onPhaseCountChange: (Int) -> Unit,
+    onZoneRadiusChange: (Double) -> Unit,
+    onTransitionChange: (Int) -> Unit,
+    onHoldChange: (Int) -> Unit,
+    onPenaltyModeChange: (ExtractionPenaltyMode) -> Unit,
+    onPlacementModeChange: (ExtractionPlacementMode) -> Unit,
+    onInterZoneDistanceChange: (Double) -> Unit,
+    onGenerateRandomizedZones: () -> Unit,
+    onOpenMapPlacement: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val phaseCount = config.extractionPhaseCount.coerceIn(
+            MatchLimits.MIN_EXTRACTION_PHASES,
+            MatchLimits.MAX_EXTRACTION_PHASES
+        )
+        SalonSliderSetting(
+            icon = Icons.Default.Flag,
+            iconTint = TelemetryCyan,
+            iconBg = TelemetryCyanContainer,
+            title = "Nombre de zones",
+            valueText = "$phaseCount phases",
+            value = phaseCount.toFloat(),
+            range = MatchLimits.MIN_EXTRACTION_PHASES.toFloat()..MatchLimits.MAX_EXTRACTION_PHASES.toFloat(),
+            steps = (MatchLimits.MAX_EXTRACTION_PHASES - MatchLimits.MIN_EXTRACTION_PHASES - 1).coerceAtLeast(0),
+            enabled = config.isHost,
+            onValueChange = { raw ->
+                onPhaseCountChange(raw.roundToInt().coerceIn(MatchLimits.MIN_EXTRACTION_PHASES, MatchLimits.MAX_EXTRACTION_PHASES))
+            }
+        )
+
+        val radiusStops = MatchLimits.EXTRACTION_ZONE_RADIUS_STOPS_METERS
+        val radiusIdx = MatchLimits.nearestDoubleStopIndex(radiusStops, config.extractionZoneRadiusMeters)
+        SalonSliderSetting(
+            icon = Icons.Default.MyLocation,
+            iconTint = TelemetryCyan,
+            iconBg = TelemetryCyanContainer,
+            title = "Taille uniforme des zones",
+            valueText = GeoUtils.formatDistance(radiusStops[radiusIdx]),
+            value = radiusIdx.toFloat(),
+            range = 0f..radiusStops.lastIndex.toFloat(),
+            steps = (radiusStops.size - 2).coerceAtLeast(0),
+            enabled = config.isHost,
+            onValueChange = { raw ->
+                val idx = raw.roundToInt().coerceIn(0, radiusStops.lastIndex)
+                onZoneRadiusChange(radiusStops[idx])
+            }
+        )
+        Text(
+            text = "Même rayon pour toutes les zones (y compris la zone finale) · 3 pings à survivre par zone avant chaque changement.",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
+
+        HorizontalDivider(color = SurfaceBorder)
+
+        val transStops = MatchLimits.EXTRACTION_TRANSITION_STOPS_SECONDS
+        val transIdx = MatchLimits.nearestIntStopIndex(transStops, config.extractionTransitionSeconds)
+        SalonSliderSetting(
+            icon = Icons.Default.DirectionsRun,
+            iconTint = TelemetryCyan,
+            iconBg = TelemetryCyanContainer,
+            title = "Temps de transition",
+            valueText = MatchLimits.formatIntervalShort(transStops[transIdx]),
+            value = transIdx.toFloat(),
+            range = 0f..transStops.lastIndex.toFloat(),
+            steps = (transStops.size - 2).coerceAtLeast(0),
+            enabled = config.isHost,
+            onValueChange = { raw ->
+                val idx = raw.roundToInt().coerceIn(0, transStops.lastIndex)
+                onTransitionChange(transStops[idx])
+            }
+        )
+
+        val holdStops = MatchLimits.EXTRACTION_HOLD_STOPS_SECONDS
+        val holdIdx = MatchLimits.nearestIntStopIndex(holdStops, config.extractionHoldSeconds)
+        SalonSliderSetting(
+            icon = Icons.Default.Timer,
+            iconTint = SparkGold,
+            iconBg = TacticalAmberContainer,
+            title = "Maintien extraction finale",
+            valueText = if (holdStops[holdIdx] == 0) "Instantané" else MatchLimits.formatIntervalShort(holdStops[holdIdx]),
+            value = holdIdx.toFloat(),
+            range = 0f..holdStops.lastIndex.toFloat(),
+            steps = (holdStops.size - 2).coerceAtLeast(0),
+            enabled = config.isHost,
+            onValueChange = { raw ->
+                val idx = raw.roundToInt().coerceIn(0, holdStops.lastIndex)
+                onHoldChange(holdStops[idx])
+            }
+        )
+
+        HorizontalDivider(color = SurfaceBorder)
+
+        Text(
+            text = "Sanction hors zone à la fin d'une transition",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = TextPrimary
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ExtractionPenaltyMode.entries.forEach { penalty ->
+                val isSelected = config.extractionPenaltyMode == penalty
+                val accent = if (penalty == ExtractionPenaltyMode.CONVERT_TO_HUNTER) TacticalAmber else HunterCrimson
+                val container = if (penalty == ExtractionPenaltyMode.CONVERT_TO_HUNTER) TacticalAmberContainer else HunterCrimsonContainer
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 50.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (isSelected) container else ElevatedSlate)
+                        .border(
+                            width = if (isSelected) 1.8.dp else 1.dp,
+                            color = if (isSelected) accent else SurfaceBorder,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        .clickable(enabled = config.isHost) { onPenaltyModeChange(penalty) }
+                        .padding(horizontal = 10.dp, vertical = 10.dp)
+                        .testTag("extraction_penalty_${penalty.name.lowercase()}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = penalty.labelFr,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                        color = if (isSelected) accent else TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(color = SurfaceBorder)
+
+        Text(
+            text = "Placement des zones",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = TextPrimary
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ExtractionPlacementMode.entries.forEach { placement ->
+                val isSelected = config.extractionPlacementMode == placement
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 50.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (isSelected) TelemetryCyanContainer else ElevatedSlate)
+                        .border(
+                            width = if (isSelected) 1.8.dp else 1.dp,
+                            color = if (isSelected) TelemetryCyan else SurfaceBorder,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        .clickable(enabled = config.isHost) { onPlacementModeChange(placement) }
+                        .padding(horizontal = 10.dp, vertical = 10.dp)
+                        .testTag("extraction_placement_${placement.name.lowercase()}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = placement.labelFr,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                        color = if (isSelected) TelemetryCyan else TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        if (config.extractionPlacementMode == ExtractionPlacementMode.RANDOMIZED) {
+            val distStops = MatchLimits.EXTRACTION_INTER_ZONE_DISTANCE_STOPS_METERS
+            val distIdx = MatchLimits.nearestDoubleStopIndex(distStops, config.extractionInterZoneDistanceMeters)
+            SalonSliderSetting(
+                icon = Icons.Default.Route,
+                iconTint = TelemetryCyan,
+                iconBg = TelemetryCyanContainer,
+                title = "Distance entre zones",
+                valueText = GeoUtils.formatDistance(distStops[distIdx]),
+                value = distIdx.toFloat(),
+                range = 0f..distStops.lastIndex.toFloat(),
+                steps = (distStops.size - 2).coerceAtLeast(0),
+                enabled = config.isHost,
+                onValueChange = { raw ->
+                    val idx = raw.roundToInt().coerceIn(0, distStops.lastIndex)
+                    onInterZoneDistanceChange(distStops[idx])
+                }
+            )
+            if (config.isHost) {
+                Button(
+                    onClick = onGenerateRandomizedZones,
+                    enabled = !isGeneratingExtractionZones,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = TelemetryCyanContainer,
+                        contentColor = TelemetryCyan
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .border(1.dp, TelemetryCyan.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                        .testTag("extraction_generate_osm_button")
+                ) {
+                    if (isGeneratingExtractionZones) {
+                        CircularProgressIndicator(
+                            color = TelemetryCyan,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Analyse des espaces libres (OSM)...", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    } else {
+                        Icon(Icons.Default.Explore, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (config.extractionZones.size >= phaseCount) {
+                                "Régénérer zones accessibles (OSM)"
+                            } else {
+                                "Générer zones accessibles (OSM)"
+                            },
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            val statusText = extractionZoneGenStatus ?: if (config.extractionZones.size >= phaseCount) {
+                "${config.extractionZones.size}/$phaseCount zones vérifiées (sans bâtiment bloquant ni zone inaccessible)."
+            } else {
+                "Vérifie automatiquement les rues/parcs circulables via OpenStreetMap."
+            }
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (config.extractionZones.size >= phaseCount) RunnerEmerald else TextSecondary
+            )
+        } else {
+            val placed = config.extractionZones.size
+            if (config.isHost) {
+                OutlinedButton(
+                    onClick = onOpenMapPlacement,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("extraction_open_map_placement")
+                ) {
+                    Icon(Icons.Default.Map, contentDescription = null, tint = TelemetryCyan, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Placer les zones sur la carte ($placed/$phaseCount)",
+                        color = TelemetryCyan,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Text(
+                text = if (placed >= phaseCount) {
+                    "$placed/$phaseCount zones placées manuellement."
+                } else {
+                    "Ouvrez la carte pour placer les $phaseCount zones dans l'ordre (la dernière est la zone d'extraction)."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (placed >= phaseCount) RunnerEmerald else TacticalAmber
+            )
+        }
+    }
+}
+
+@Composable
+private fun GrandHuntModeSettingsSection(
+    config: MatchConfig,
+    onInitialBlurChange: (Double) -> Unit,
+    onStartPingChange: (Int) -> Unit,
+    onEndPingChange: (Int) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                color = RunnerEmeraldContainer,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .border(1.dp, RunnerEmerald.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Default.BatterySaver, contentDescription = null, tint = RunnerEmerald, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = "Éco-batterie",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = RunnerEmerald,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Surface(
+                color = HunterCrimsonContainer,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .border(1.dp, HunterCrimson.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Default.Radar, contentDescription = null, tint = HunterCrimson, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = "5 min LIVE final",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = HunterCrimson,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        val blurStops = MatchLimits.GRAND_HUNT_BLUR_STOPS_METERS
+        val blurIdx = MatchLimits.nearestDoubleStopIndex(blurStops, config.grandHuntInitialBlurMeters)
+        SalonSliderSetting(
+            icon = Icons.Default.Radar,
+            iconTint = TacticalAmber,
+            iconBg = TacticalAmberContainer,
+            title = "Flou initial du ping",
+            valueText = "±${GeoUtils.formatDistance(blurStops[blurIdx])}",
+            value = blurIdx.toFloat(),
+            range = 0f..blurStops.lastIndex.toFloat(),
+            steps = (blurStops.size - 2).coerceAtLeast(0),
+            enabled = config.isHost,
+            onValueChange = { raw ->
+                val idx = raw.roundToInt().coerceIn(0, blurStops.lastIndex)
+                onInitialBlurChange(blurStops[idx])
+            }
+        )
+
+        val startStops = MatchLimits.GRAND_HUNT_START_PING_STOPS_SECONDS
+        val startIdx = MatchLimits.nearestIntStopIndex(startStops, config.grandHuntStartPingSeconds)
+        SalonSliderSetting(
+            icon = Icons.Default.Visibility,
+            iconTint = TacticalAmber,
+            iconBg = TacticalAmberContainer,
+            title = "Ping au départ (lent)",
+            valueText = MatchLimits.formatIntervalShort(startStops[startIdx]),
+            value = startIdx.toFloat(),
+            range = 0f..startStops.lastIndex.toFloat(),
+            steps = (startStops.size - 2).coerceAtLeast(0),
+            enabled = config.isHost,
+            onValueChange = { raw ->
+                val idx = raw.roundToInt().coerceIn(0, startStops.lastIndex)
+                onStartPingChange(startStops[idx])
+            }
+        )
+
+        val endStops = MatchLimits.GRAND_HUNT_END_PING_STOPS_SECONDS
+        val endIdx = MatchLimits.nearestIntStopIndex(endStops, config.grandHuntEndPingSeconds)
+        SalonSliderSetting(
+            icon = Icons.Default.Timer,
+            iconTint = HunterCrimson,
+            iconBg = HunterCrimsonContainer,
+            title = "Ping avant la finale",
+            valueText = MatchLimits.formatIntervalShort(endStops[endIdx]),
+            value = endIdx.toFloat(),
+            range = 0f..endStops.lastIndex.toFloat(),
+            steps = (endStops.size - 2).coerceAtLeast(0),
+            enabled = config.isHost,
+            onValueChange = { raw ->
+                val idx = raw.roundToInt().coerceIn(0, endStops.lastIndex)
+                onEndPingChange(endStops[idx])
+            }
+        )
+
+        Text(
+            text = "Le rayon de flou rétrécit et le ping s'accélère progressivement. Pendant les 5 dernières minutes, la position des fuyards passe en LIVE éco-batterie.",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
     }
 }
 
@@ -521,6 +1025,15 @@ internal fun SalonBoundaryCard(
     onOpenEditor: () -> Unit
 ) {
     val isStormMode = config.gameMode == GameMode.STORM
+    val isExtractionMode = config.gameMode == GameMode.EXTRACTION
+    val isGrandHuntMode = config.gameMode == GameMode.GRAND_HUNT
+    val borderColor = when {
+        isStormMode -> StormViolet.copy(alpha = 0.45f)
+        isExtractionMode -> TelemetryCyan.copy(alpha = 0.5f)
+        isGrandHuntMode -> TacticalAmber.copy(alpha = 0.45f)
+        else -> SurfaceBorder
+    }
+
     Surface(
         color = RadarSlate,
         shape = RoundedCornerShape(20.dp),
@@ -528,12 +1041,13 @@ internal fun SalonBoundaryCard(
             .fillMaxWidth()
             .border(
                 width = 1.dp,
-                color = if (isStormMode) StormViolet.copy(alpha = 0.45f) else SurfaceBorder,
+                color = borderColor,
                 shape = RoundedCornerShape(20.dp)
             )
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val boundarySummary = when {
+                isExtractionMode -> "${config.extractionPhaseCount} × ${GeoUtils.formatDistance(config.extractionZoneRadiusMeters)}"
                 isStormMode -> "Tempête · ${GeoUtils.formatDistance(config.initialRadiusMeters)}"
                 config.boundaryMode == PlayBoundaryMode.NONE -> "Non définie"
                 config.boundaryMode == PlayBoundaryMode.CIRCLE -> "Rond · ${GeoUtils.formatDistance(config.initialRadiusMeters)}"
@@ -559,27 +1073,44 @@ internal fun SalonBoundaryCard(
                         .padding(end = 8.dp)
                 ) {
                     SalonIconBadge(
-                        icon = if (isStormMode) Icons.Default.Thunderstorm else Icons.Default.AddLocationAlt,
+                        icon = when {
+                            isExtractionMode -> Icons.Default.Flag
+                            isStormMode -> Icons.Default.Thunderstorm
+                            else -> Icons.Default.AddLocationAlt
+                        },
                         tint = when {
+                            isExtractionMode -> TelemetryCyan
                             isStormMode -> StormViolet
+                            isGrandHuntMode && config.boundaryMode != PlayBoundaryMode.NONE -> TacticalAmber
                             config.boundaryMode == PlayBoundaryMode.NONE -> TextSecondary
                             else -> RunnerEmerald
                         },
                         bg = when {
+                            isExtractionMode -> TelemetryCyanContainer
                             isStormMode -> StormVioletContainer
+                            isGrandHuntMode && config.boundaryMode != PlayBoundaryMode.NONE -> TacticalAmberContainer
                             config.boundaryMode == PlayBoundaryMode.NONE -> ElevatedSlate
                             else -> RunnerEmeraldContainer
                         }
                     )
                     Column {
                         Text(
-                            text = if (isStormMode) "Cercle de tempête" else "Limite de jeu",
+                            text = when {
+                                isExtractionMode -> "Zones d'extraction"
+                                isStormMode -> "Cercle de tempête"
+                                else -> "Limite de jeu"
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             color = TextPrimary
                         )
                         Text(
                             text = when {
+                                isExtractionMode && config.extractionPlacementMode == ExtractionPlacementMode.MANUAL ->
+                                    "Placement manuel · ${config.extractionZones.size}/${config.extractionPhaseCount} zones sur la carte"
+                                isExtractionMode ->
+                                    "Randomisé OSM · espacées de ${GeoUtils.formatDistance(config.extractionInterZoneDistanceMeters)}"
                                 isStormMode -> "Cercle rétrécissant obligatoire · centre et rayon réglables"
+                                isGrandHuntMode && config.boundaryMode == PlayBoundaryMode.NONE -> "Libre · ou rond jusqu'à 50 km / polygone"
                                 config.boundaryMode == PlayBoundaryMode.NONE -> "Sans zone : déplacement libre"
                                 else -> "Hors zone : seuls les fuyards sont révélés"
                             },
@@ -591,14 +1122,21 @@ internal fun SalonBoundaryCard(
 
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Surface(
-                        color = if (isStormMode) StormVioletContainer else ElevatedSlate,
+                        color = when {
+                            isExtractionMode -> TelemetryCyanContainer
+                            isStormMode -> StormVioletContainer
+                            isGrandHuntMode && config.boundaryMode != PlayBoundaryMode.NONE -> TacticalAmberContainer
+                            else -> ElevatedSlate
+                        },
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         Text(
                             text = boundarySummary,
                             style = MaterialTheme.typography.labelMedium,
                             color = when {
+                                isExtractionMode -> TelemetryCyan
                                 isStormMode -> StormViolet
+                                isGrandHuntMode && config.boundaryMode != PlayBoundaryMode.NONE -> TacticalAmber
                                 config.boundaryMode == PlayBoundaryMode.NONE -> TextSecondary
                                 else -> RunnerEmerald
                             },

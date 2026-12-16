@@ -89,11 +89,16 @@ class SupabaseService(
     private fun isUnknownStormColumnError(err: Throwable?): Boolean {
         val msg = err?.message.orEmpty()
         return msg.contains("PGRST204", ignoreCase = true) ||
-            msg.contains("storm_", ignoreCase = true)
+            msg.contains("storm_", ignoreCase = true) ||
+            msg.contains("game_mode", ignoreCase = true) ||
+            msg.contains("mode_options", ignoreCase = true)
     }
 
     @Volatile
     private var compactMatchStateRpcSupported: Boolean = true
+
+    @Volatile
+    private var extendedHostMatchRpcSupported: Boolean = true
 
     private fun isRpcMissingError(err: Throwable?): Boolean {
         val msg = err?.message.orEmpty()
@@ -236,11 +241,30 @@ class SupabaseService(
         config: MatchConfig,
         hostAvatarData: String? = null
     ): Result<RemoteMatchSnapshot> {
-        val rpcPayload = SupabaseCodec.encodeUpsertHostMatchRpc(hostPlayerId, config, hostAvatarData).toString()
+        val useExtended = extendedHostMatchRpcSupported
+        val rpcPayload = SupabaseCodec.encodeUpsertHostMatchRpc(
+            hostPlayerId = hostPlayerId,
+            config = config,
+            hostAvatarData = hostAvatarData,
+            includeExtendedModes = useExtended
+        ).toString()
         val rpcReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/upsert_host_match")
             .post(rpcPayload.toRequestBody(jsonMediaType))
             .build()
-        val rpcRes = execute(rpcReq)
+        var rpcRes = execute(rpcReq)
+        if (useExtended && rpcRes.isFailure && isRpcMissingError(rpcRes.exceptionOrNull())) {
+            extendedHostMatchRpcSupported = false
+            val legacyRpcPayload = SupabaseCodec.encodeUpsertHostMatchRpc(
+                hostPlayerId = hostPlayerId,
+                config = config,
+                hostAvatarData = hostAvatarData,
+                includeExtendedModes = false
+            ).toString()
+            val legacyRpcReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/upsert_host_match")
+                .post(legacyRpcPayload.toRequestBody(jsonMediaType))
+                .build()
+            rpcRes = execute(legacyRpcReq)
+        }
         if (rpcRes.isSuccess) {
             val snapshot = SupabaseCodec.decodeMatchStateSnapshot(
                 json = rpcRes.getOrThrow(),
@@ -256,7 +280,13 @@ class SupabaseService(
         upsertPlayerProfile(hostPlayerId, config.playerCallsign, config.playerRole.labelFr, hostAvatarData)
         cleanupStaleMatches()
 
-        val matchPayload = SupabaseCodec.encodeMatchUpsert(hostPlayerId, config, status = "LOBBY", includeStormDetails = true).toString()
+        val matchPayload = SupabaseCodec.encodeMatchUpsert(
+            hostPlayerId = hostPlayerId,
+            config = config,
+            status = "LOBBY",
+            includeStormDetails = true,
+            includeExtendedModes = true
+        ).toString()
         val matchRequest = baseRequestBuilder("${credentials.restBaseUrl}/matches?on_conflict=session_code")
             .header("Prefer", "resolution=merge-duplicates,return=representation")
             .post(matchPayload.toRequestBody(jsonMediaType))
@@ -264,7 +294,13 @@ class SupabaseService(
 
         var matchRes = execute(matchRequest)
         if (matchRes.isFailure && isUnknownStormColumnError(matchRes.exceptionOrNull())) {
-            val legacyPayload = SupabaseCodec.encodeMatchUpsert(hostPlayerId, config, status = "LOBBY", includeStormDetails = false).toString()
+            val legacyPayload = SupabaseCodec.encodeMatchUpsert(
+                hostPlayerId = hostPlayerId,
+                config = config,
+                status = "LOBBY",
+                includeStormDetails = false,
+                includeExtendedModes = false
+            ).toString()
             val legacyRequest = baseRequestBuilder("${credentials.restBaseUrl}/matches?on_conflict=session_code")
                 .header("Prefer", "resolution=merge-duplicates,return=representation")
                 .post(legacyPayload.toRequestBody(jsonMediaType))
@@ -958,6 +994,38 @@ class SupabaseService(
             .post(payload.toRequestBody(jsonMediaType))
             .build()
         return execute(req).map { SupabaseCodec.decodeCaptureResult(it) }
+    }
+
+    suspend fun completeRunnerExtraction(
+        matchId: String,
+        playerId: String
+    ): Result<Boolean> {
+        val payload = JSONObject().apply {
+            put("p_match_id", matchId)
+            put("p_player_id", playerId)
+        }.toString()
+        val req = baseRequestBuilder("${credentials.restBaseUrl}/rpc/complete_runner_extraction")
+            .post(payload.toRequestBody(jsonMediaType))
+            .build()
+        return execute(req).map { body ->
+            runCatching { JSONObject(body).optBoolean("match_finished", false) }.getOrDefault(false)
+        }
+    }
+
+    suspend fun applyExtractionPhasePenalty(
+        matchId: String,
+        playerId: String
+    ): Result<Boolean> {
+        val payload = JSONObject().apply {
+            put("p_match_id", matchId)
+            put("p_player_id", playerId)
+        }.toString()
+        val req = baseRequestBuilder("${credentials.restBaseUrl}/rpc/apply_extraction_phase_penalty")
+            .post(payload.toRequestBody(jsonMediaType))
+            .build()
+        return execute(req).map { body ->
+            runCatching { JSONObject(body).optBoolean("match_finished", false) }.getOrDefault(false)
+        }
     }
 
     suspend fun finishMatchOnServer(

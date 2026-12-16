@@ -16,17 +16,60 @@ class ManhuntEngine {
         eventCounter.set(0)
         pingCounter.set(0)
 
-        val normalizedBoundaryMode = if (config.shrinkingZoneEnabled) PlayBoundaryMode.CIRCLE else config.boundaryMode
-        val effectiveCenter = if (normalizedBoundaryMode == PlayBoundaryMode.POLYGON && config.boundaryPolygon.size >= 3) {
-            GeoUtils.polygonCentroid(config.boundaryPolygon)
+        val resolvedMode = config.gameMode
+        val normalizedBoundaryMode = when (resolvedMode) {
+            GameMode.STORM, GameMode.EXTRACTION -> PlayBoundaryMode.CIRCLE
+            else -> config.boundaryMode
+        }
+        val resolvedExtractionZones = if (resolvedMode == GameMode.EXTRACTION) {
+            ExtractionSolver.resolveZones(config)
         } else {
-            config.center
+            config.extractionZones
+        }
+        val effectiveCenter = when {
+            resolvedMode == GameMode.EXTRACTION && resolvedExtractionZones.isNotEmpty() -> resolvedExtractionZones.first()
+            normalizedBoundaryMode == PlayBoundaryMode.POLYGON && config.boundaryPolygon.size >= 3 -> {
+                GeoUtils.polygonCentroid(config.boundaryPolygon)
+            }
+            else -> config.center
+        }
+        val normalizedDuration = when (resolvedMode) {
+            GameMode.GRAND_HUNT -> config.durationSeconds.coerceIn(
+                MatchLimits.MIN_GRAND_HUNT_DURATION_SECONDS,
+                MatchLimits.MAX_GRAND_HUNT_DURATION_SECONDS
+            )
+            else -> config.durationSeconds.coerceIn(
+                MatchLimits.MIN_DURATION_SECONDS,
+                MatchLimits.MAX_DURATION_SECONDS
+            )
+        }
+        val normalizedInitialRadius = when (resolvedMode) {
+            GameMode.EXTRACTION -> config.extractionZoneRadiusMeters.coerceIn(
+                MatchLimits.MIN_EXTRACTION_ZONE_RADIUS_METERS,
+                MatchLimits.MAX_EXTRACTION_ZONE_RADIUS_METERS
+            )
+            GameMode.GRAND_HUNT -> config.initialRadiusMeters.coerceIn(
+                MatchLimits.MIN_ZONE_RADIUS_METERS,
+                MatchLimits.MAX_GRAND_HUNT_ZONE_RADIUS_METERS
+            )
+            else -> config.initialRadiusMeters.coerceIn(
+                MatchLimits.MIN_ZONE_RADIUS_METERS,
+                MatchLimits.MAX_ZONE_RADIUS_METERS
+            )
         }
         val normalizedConfig = config.copy(
+            explicitGameMode = resolvedMode,
             center = effectiveCenter,
             boundaryMode = normalizedBoundaryMode,
-            shrinkingZoneEnabled = config.shrinkingZoneEnabled,
-            capturedBecomesHunter = if (config.shrinkingZoneEnabled) false else config.capturedBecomesHunter
+            durationSeconds = normalizedDuration,
+            initialRadiusMeters = normalizedInitialRadius,
+            shrinkingZoneEnabled = resolvedMode == GameMode.STORM,
+            capturedBecomesHunter = when (resolvedMode) {
+                GameMode.ZOMBIE -> true
+                GameMode.EXTRACTION -> config.extractionPenaltyMode == ExtractionPenaltyMode.CONVERT_TO_HUNTER
+                else -> false
+            },
+            extractionZones = resolvedExtractionZones
         )
 
         val agents = mutableListOf<AgentState>()
@@ -68,21 +111,42 @@ class ManhuntEngine {
             )
         }
 
-        val introMsg = if (normalizedConfig.headStartSeconds > 0) {
-            val headStartLabel = if (normalizedConfig.headStartSeconds >= 60) {
-                GeoUtils.formatDuration(normalizedConfig.headStartSeconds)
-            } else {
-                "${normalizedConfig.headStartSeconds}s"
+        val introMsg = when {
+            normalizedConfig.headStartSeconds > 0 -> {
+                val headStartLabel = if (normalizedConfig.headStartSeconds >= 60) {
+                    GeoUtils.formatDuration(normalizedConfig.headStartSeconds)
+                } else {
+                    "${normalizedConfig.headStartSeconds}s"
+                }
+                "Départ : $headStartLabel d'avance pour les fuyards."
             }
-            "Départ : $headStartLabel d'avance pour les fuyards."
-        } else {
-            "La chasse commence !"
+            resolvedMode == GameMode.EXTRACTION -> {
+                "Extraction : survivez ${normalizedConfig.extractionPingsPerPhase} pings dans chaque zone (${normalizedConfig.extractionPhaseCount} phases) !"
+            }
+            resolvedMode == GameMode.GRAND_HUNT -> {
+                "Grande échelle : pings flous progressifs, finale LIVE pendant les 5 dernières minutes !"
+            }
+            else -> "La chasse commence !"
         }
 
         val initialEvents = mutableListOf(makeEvent(0, introMsg, EventSeverity.INFO))
         val initialHumanRole = agents.firstOrNull { it.isHuman }?.role ?: normalizedConfig.playerRole
 
         val initialStorm = computeStormZoneSnapshot(normalizedConfig, huntElapsedSeconds = 0)
+        val initialExtraction = if (resolvedMode == GameMode.EXTRACTION) {
+            ExtractionSolver.computeState(normalizedConfig, huntElapsedSeconds = 0)
+        } else {
+            null
+        }
+        val initialGrandHunt = if (resolvedMode == GameMode.GRAND_HUNT) {
+            GrandHuntSolver.computeState(
+                config = normalizedConfig,
+                huntElapsedSeconds = 0,
+                remainingSeconds = normalizedConfig.durationSeconds
+            )
+        } else {
+            null
+        }
 
         return LiveMatchState(
             config = normalizedConfig,
@@ -90,11 +154,13 @@ class ManhuntEngine {
             elapsedSeconds = 0,
             remainingSeconds = normalizedConfig.durationSeconds,
             headStartRemainingSeconds = normalizedConfig.headStartSeconds,
-            nextPingInSeconds = normalizedConfig.pingIntervalSeconds,
-            currentZoneRadiusMeters = initialStorm.currentRadiusMeters,
-            nextZoneRadiusMeters = initialStorm.nextTargetRadiusMeters,
+            nextPingInSeconds = initialGrandHunt?.currentPingIntervalSeconds ?: normalizedConfig.pingIntervalSeconds,
+            currentZoneRadiusMeters = initialExtraction?.zoneRadiusMeters ?: initialStorm.currentRadiusMeters,
+            nextZoneRadiusMeters = initialExtraction?.zoneRadiusMeters ?: initialStorm.nextTargetRadiusMeters,
             isStormWaveShrinking = initialStorm.isShrinkingNow,
             stormNextWaveInSeconds = initialStorm.nextWaveInSeconds,
+            extractionState = initialExtraction,
+            grandHuntState = initialGrandHunt,
             agents = agents,
             pings = emptyList(),
             events = initialEvents,
@@ -140,12 +206,16 @@ class ManhuntEngine {
         }
 
         val gpsTolerance = accuracyMeters.toDouble().coerceIn(0.0, 50.0)
-        // Seuls les fuyards actifs peuvent être révélés hors zone (jamais les chasseurs).
-        val isActiveRunner = human.role == PlayerRole.RUNNER && !human.captured
-        val oob = isActiveRunner && !state.config.isInsidePlayBoundary(
+        // Seuls les fuyards actifs (non capturés, non extraits) peuvent être hors zone.
+        // En mode Extraction pendant une TRANSITION, le fuyard se déplace vers la zone suivante (pas d'alerte hors zone).
+        val isExtractionTransition = state.config.gameMode == GameMode.EXTRACTION &&
+            state.extractionState?.subPhase == ExtractionSubPhase.TRANSITION
+        val isActiveRunner = human.role == PlayerRole.RUNNER && !human.captured && !human.extracted
+        val oob = isActiveRunner && !isExtractionTransition && !state.config.isInsidePlayBoundary(
             point = stabilizedPos,
             activeCircleRadiusMeters = state.currentZoneRadiusMeters,
-            gpsToleranceMeters = gpsTolerance
+            gpsToleranceMeters = gpsTolerance,
+            activeCircleCenter = state.activeZoneCenter
         )
         val newEvents = state.events.toMutableList()
         if (oob && !human.outOfZone) {
@@ -190,15 +260,15 @@ class ManhuntEngine {
             return state to "Entrez un code secret à 4 chiffres."
         }
         val targetRunner = state.agents.firstOrNull {
-            it.role == PlayerRole.RUNNER && !it.captured && it.secretCode == cleanCode
-        } ?: return state to "Code secret incorrect ou fuyard déjà attrapé."
+            it.role == PlayerRole.RUNNER && !it.captured && !it.extracted && it.secretCode == cleanCode
+        } ?: return state to "Code secret incorrect ou fuyard déjà attrapé/extrait."
 
         val capturePts = ManhuntScoring.POINTS_PER_CAPTURE
         val converted = state.config.capturedBecomesHunter
 
         val updatedAgents = state.agents.map { agent ->
             when {
-                agent.id == targetRunner.id && !agent.captured -> {
+                agent.id == targetRunner.id && !agent.captured && !agent.extracted -> {
                     if (converted) {
                         agent.copy(
                             role = PlayerRole.HUNTER,
@@ -236,6 +306,78 @@ class ManhuntEngine {
             )
         )
         return checkWinConditions(updatedState) to null
+    }
+
+    fun applyLocalExtractionSuccess(state: LiveMatchState): LiveMatchState {
+        if (state.phase == MatchPhase.FINISHED) return state
+        val human = state.humanAgent ?: return state
+        if (human.role != PlayerRole.RUNNER || human.captured || human.extracted) return state
+
+        val updatedAgents = state.agents.map { agent ->
+            if (agent.isHuman) {
+                agent.copy(extracted = true, outOfZone = false)
+            } else {
+                agent
+            }
+        }
+        val ev = makeEvent(
+            state.elapsedSeconds,
+            "Extraction réussie (+${ManhuntScoring.POINTS_EXTRACTION_SUCCESS} pts) !",
+            EventSeverity.SUCCESS
+        )
+        val updated = recomputeScore(
+            state.copy(
+                agents = updatedAgents,
+                pings = state.pings.filterNot { it.agentId == "human" },
+                events = (listOf(ev) + state.events).take(20)
+            )
+        )
+        return checkWinConditions(updated)
+    }
+
+    fun applyLocalExtractionPenalty(state: LiveMatchState): LiveMatchState {
+        if (state.phase == MatchPhase.FINISHED) return state
+        val human = state.humanAgent ?: return state
+        if (human.role != PlayerRole.RUNNER || human.captured || human.extracted) return state
+
+        val convert = state.config.extractionPenaltyMode == ExtractionPenaltyMode.CONVERT_TO_HUNTER
+        val updatedAgents = state.agents.map { agent ->
+            if (agent.isHuman) {
+                if (convert) {
+                    agent.copy(
+                        role = PlayerRole.HUNTER,
+                        captured = false,
+                        wasCaptured = true,
+                        outOfZone = false,
+                        secretCode = ""
+                    )
+                } else {
+                    agent.copy(
+                        captured = true,
+                        wasCaptured = true,
+                        outOfZone = false
+                    )
+                }
+            } else {
+                agent
+            }
+        }
+        val msg = if (convert) {
+            "Hors zone à la fin de la transition : vous devenez Chasseur !"
+        } else {
+            "Hors zone à la fin de la transition : vous êtes éliminé !"
+        }
+        val ev = makeEvent(state.elapsedSeconds, msg, EventSeverity.CRITICAL)
+        val updated = recomputeScore(
+            state.copy(
+                agents = updatedAgents,
+                pings = state.pings.filterNot { it.agentId == "human" },
+                humanWasCaptured = true,
+                lastCapturedAgentId = "human",
+                events = (listOf(ev) + state.events).take(20)
+            )
+        )
+        return checkWinConditions(updated)
     }
 
     fun recordRemoteCaptureSuccess(state: LiveMatchState): LiveMatchState {
@@ -282,6 +424,8 @@ class ManhuntEngine {
         var nextSurvivalSeconds = state.humanSurvivalSeconds
         var evasions = state.humanEvasionsCount
         var wasInDanger = state.wasInProximityDanger
+        var humanWasCapturedNow = state.humanWasCaptured
+        var lastCapturedIdNow = state.lastCapturedAgentId
 
         var nextPhase = state.phase
         var headStartRem = state.headStartRemainingSeconds
@@ -295,7 +439,12 @@ class ManhuntEngine {
         }
 
         val huntElapsed = (nextElapsed - state.config.headStartSeconds).coerceAtLeast(0)
-        val stormSnapshot = if (state.config.boundaryMode == PlayBoundaryMode.CIRCLE &&
+        val humanGpsTolerance = state.lastHumanGpsAccuracyMeters.toDouble().coerceIn(0.0, 50.0)
+        val currentHuman = state.humanAgent
+
+        // --- Mode Tempête ---
+        val stormSnapshot = if (state.config.gameMode == GameMode.STORM &&
+            state.config.boundaryMode == PlayBoundaryMode.CIRCLE &&
             state.config.shrinkingZoneEnabled &&
             nextPhase != MatchPhase.PREPARATION
         ) {
@@ -303,10 +452,9 @@ class ManhuntEngine {
         } else {
             computeStormZoneSnapshot(state.config, 0)
         }
-        val newRadius = stormSnapshot.currentRadiusMeters
-        val nextTargetRadius = stormSnapshot.nextTargetRadiusMeters
 
-        if (state.config.shrinkingZoneEnabled &&
+        if (state.config.gameMode == GameMode.STORM &&
+            state.config.shrinkingZoneEnabled &&
             state.config.stormShrinkMode == StormShrinkMode.WAVES &&
             nextPhase != MatchPhase.PREPARATION &&
             stormSnapshot.isShrinkingNow &&
@@ -322,75 +470,294 @@ class ManhuntEngine {
             )
         }
 
+        // --- Mode Extraction ---
+        val prevExtraction = state.extractionState
+        val nextExtraction: ExtractionRuntimeState? = if (state.config.gameMode == GameMode.EXTRACTION) {
+            if (nextPhase == MatchPhase.PREPARATION) {
+                ExtractionSolver.computeState(state.config, huntElapsedSeconds = 0, previousState = prevExtraction)
+            } else {
+                val resolvedZones = ExtractionSolver.resolveZones(state.config)
+                val finalZoneCenter = resolvedZones.lastOrNull() ?: state.config.center
+                val isHumanActiveRunner = currentHuman != null &&
+                    currentHuman.role == PlayerRole.RUNNER &&
+                    !currentHuman.captured &&
+                    !currentHuman.extracted
+                val isHumanInFinal = isHumanActiveRunner && GeoUtils.distanceMeters(
+                    currentHuman!!.position,
+                    finalZoneCenter
+                ) <= state.config.extractionZoneRadiusMeters + humanGpsTolerance
+
+                ExtractionSolver.computeState(
+                    config = state.config,
+                    huntElapsedSeconds = huntElapsed,
+                    previousState = prevExtraction,
+                    isHumanInsideFinalZone = isHumanInFinal,
+                    incrementFinalHold = isHumanActiveRunner
+                )
+            }
+        } else {
+            null
+        }
+
+        if (nextExtraction != null && prevExtraction != null && nextPhase != MatchPhase.PREPARATION) {
+            if (nextExtraction.subPhase == ExtractionSubPhase.TRANSITION &&
+                prevExtraction.subPhase != ExtractionSubPhase.TRANSITION
+            ) {
+                events.add(
+                    0,
+                    makeEvent(
+                        nextElapsed,
+                        "3 pings survécus ! Rejoignez la zone ${nextExtraction.currentPhaseIndex + 2}/${nextExtraction.totalPhases} avant ${GeoUtils.formatDuration(nextExtraction.transitionRemainingSeconds)}.",
+                        EventSeverity.WARNING
+                    )
+                )
+            }
+            if (nextExtraction.justLockedTransition) {
+                events.add(
+                    0,
+                    makeEvent(
+                        nextElapsed,
+                        "Zone ${nextExtraction.currentPhaseIndex + 1}/${nextExtraction.totalPhases} verrouillée !",
+                        EventSeverity.CRITICAL
+                    )
+                )
+            }
+            if (nextExtraction.subPhase == ExtractionSubPhase.FINAL_HOLD &&
+                prevExtraction.subPhase != ExtractionSubPhase.FINAL_HOLD
+            ) {
+                val holdMsg = if (nextExtraction.finalHoldTargetSeconds > 0) {
+                    "Zone finale : tenez ${nextExtraction.finalHoldTargetSeconds}s pour valider l'extraction !"
+                } else {
+                    "Zone finale prête : entrez pour valider l'extraction !"
+                }
+                events.add(0, makeEvent(nextElapsed, holdMsg, EventSeverity.SUCCESS))
+            }
+        }
+
+        val activeCenter = nextExtraction?.activeZoneCenter ?: state.config.center
+        val newRadius = nextExtraction?.zoneRadiusMeters ?: stormSnapshot.currentRadiusMeters
+        val nextTargetRadius = nextExtraction?.zoneRadiusMeters ?: stormSnapshot.nextTargetRadiusMeters
+
+        // --- Mode Traque grande échelle ---
+        val prevGrandHunt = state.grandHuntState
+        val distToBoundaryEdge: Double? = if (state.config.gameMode == GameMode.GRAND_HUNT && currentHuman != null) {
+            when (state.config.boundaryMode) {
+                PlayBoundaryMode.NONE -> null
+                PlayBoundaryMode.CIRCLE -> {
+                    (newRadius - GeoUtils.distanceMeters(activeCenter, currentHuman.position)).coerceAtLeast(0.0)
+                }
+                PlayBoundaryMode.POLYGON -> {
+                    if (state.config.boundaryPolygon.size >= 3) {
+                        GeoUtils.distanceToPolygonBoundaryMeters(currentHuman.position, state.config.boundaryPolygon)
+                    } else null
+                }
+            }
+        } else {
+            null
+        }
+        val nextGrandHunt: GrandHuntRuntimeState? = if (state.config.gameMode == GameMode.GRAND_HUNT) {
+            GrandHuntSolver.computeState(
+                config = state.config,
+                huntElapsedSeconds = if (nextPhase == MatchPhase.PREPARATION) 0 else huntElapsed,
+                remainingSeconds = nextRemaining,
+                nextPingInSeconds = state.nextPingInSeconds,
+                distanceToBoundaryEdgeMeters = distToBoundaryEdge
+            )
+        } else {
+            null
+        }
+        if (nextGrandHunt != null &&
+            nextPhase != MatchPhase.PREPARATION &&
+            nextGrandHunt.isFinalLivePhase &&
+            prevGrandHunt?.isFinalLivePhase != true
+        ) {
+            pings.removeAll { !it.isOutOfZoneAlert }
+            events.add(
+                0,
+                makeEvent(
+                    nextElapsed,
+                    "FINALE LIVE (${MatchLimits.formatIntervalShort(nextGrandHunt.finalLiveRemainingSeconds)}) : positions des fuyards révélées en direct !",
+                    EventSeverity.CRITICAL
+                )
+            )
+        }
+
+        // --- Pings ---
         var nextPing = state.nextPingInSeconds
+        val isGrandHuntFinalLiveNow = nextGrandHunt?.isFinalLivePhase == true
         if (nextPhase != MatchPhase.PREPARATION) {
-            nextPing -= 1
-            if (nextPing <= 0) {
-                nextPing = state.config.pingIntervalSeconds
-                if (!remoteGuestMode) {
-                    pings.removeAll { !it.isOutOfZoneAlert }
-                    val activeRunners = state.agents.filter {
-                        it.role == PlayerRole.RUNNER && !it.captured &&
-                            (it.position.latitude != 0.0 || it.position.longitude != 0.0)
-                    }
-                    var emittedCount = 0
-                    activeRunners.forEach { runner ->
-                        emittedCount++
-                        pings.add(
-                            PingMarker(
-                                id = "ping_${pingCounter.incrementAndGet()}",
-                                agentId = runner.id,
-                                callsign = runner.callsign,
-                                position = runner.position,
-                                emittedAtSecond = nextElapsed,
-                                avatarData = runner.avatarData
+            if (isGrandHuntFinalLiveNow) {
+                nextPing = 0
+            } else {
+                nextPing -= 1
+                if (nextPing <= 0) {
+                    nextPing = nextGrandHunt?.currentPingIntervalSeconds ?: state.config.pingIntervalSeconds
+                    if (!remoteGuestMode) {
+                        pings.removeAll { !it.isOutOfZoneAlert }
+                        val activeRunners = state.agents.filter {
+                            it.role == PlayerRole.RUNNER && !it.captured && !it.extracted &&
+                                (it.position.latitude != 0.0 || it.position.longitude != 0.0)
+                        }
+                        val blurMeters = nextGrandHunt?.currentBlurRadiusMeters ?: 0.0
+                        var emittedCount = 0
+                        activeRunners.forEach { runner ->
+                            emittedCount++
+                            val pingPos = if (blurMeters >= 5.0) {
+                                GrandHuntSolver.computeBlurredPingCenter(
+                                    truePosition = runner.position,
+                                    blurRadiusMeters = blurMeters,
+                                    modeSeed = state.config.modeSeed,
+                                    runnerId = runner.id,
+                                    waveTimestampSec = nextElapsed
+                                )
+                            } else {
+                                runner.position
+                            }
+                            pings.add(
+                                PingMarker(
+                                    id = "ping_${pingCounter.incrementAndGet()}",
+                                    agentId = runner.id,
+                                    callsign = runner.callsign,
+                                    position = pingPos,
+                                    emittedAtSecond = nextElapsed,
+                                    avatarData = runner.avatarData,
+                                    blurRadiusMeters = blurMeters
+                                )
                             )
-                        )
-                    }
-                    if (emittedCount > 0) {
-                        events.add(0, makeEvent(nextElapsed, "Ping GPS : $emittedCount fuyard(s) localisé(s).", EventSeverity.WARNING))
+                        }
+                        if (emittedCount > 0) {
+                            val pingMsg = if (blurMeters >= 5.0) {
+                                "Ping flou (±${GeoUtils.formatDistance(blurMeters)}) : $emittedCount fuyard(s) dans le secteur."
+                            } else {
+                                "Ping GPS : $emittedCount fuyard(s) localisé(s)."
+                            }
+                            events.add(0, makeEvent(nextElapsed, pingMsg, EventSeverity.WARNING))
+                        }
                     }
                 }
             }
         }
 
-        val humanGpsTolerance = state.lastHumanGpsAccuracyMeters.toDouble().coerceIn(0.0, 50.0)
+        // --- Mise à jour des agents (limites de zone, pénalité transition Extraction, validation Extraction) ---
+        val isExtractionTransition = nextExtraction?.subPhase == ExtractionSubPhase.TRANSITION
+        val applyTransitionPenaltyLocally = !remoteGuestMode &&
+            nextExtraction != null &&
+            nextExtraction.justLockedTransition &&
+            nextPhase != MatchPhase.PREPARATION
+
         val zonedAgents = state.agents.map { agent ->
-            val survivalInc = if (nextPhase == MatchPhase.HUNTING && agent.role == PlayerRole.RUNNER && !agent.captured) 1 else 0
-            if (!agent.isHuman) {
-                if (agent.role == PlayerRole.HUNTER || agent.captured) {
-                    pings.removeAll { it.agentId == agent.id && it.isOutOfZoneAlert }
-                    agent.copy(outOfZone = false)
+            val survivalInc = if (nextPhase == MatchPhase.HUNTING && agent.role == PlayerRole.RUNNER && !agent.captured && !agent.extracted) 1 else 0
+            var updatedAgent = agent
+
+            // Pénalité de transition Extraction en mode local/solo (en multi, le ViewModel appelle aussi la RPC serveur).
+            if (applyTransitionPenaltyLocally &&
+                updatedAgent.role == PlayerRole.RUNNER &&
+                !updatedAgent.captured &&
+                !updatedAgent.extracted
+            ) {
+                val tol = if (updatedAgent.isHuman) humanGpsTolerance else 15.0
+                val inNewZone = GeoUtils.distanceMeters(
+                    nextExtraction!!.activeZoneCenter,
+                    updatedAgent.position
+                ) <= nextExtraction.zoneRadiusMeters + tol
+                if (!inNewZone) {
+                    val convert = state.config.extractionPenaltyMode == ExtractionPenaltyMode.CONVERT_TO_HUNTER
+                    updatedAgent = if (convert) {
+                        updatedAgent.copy(
+                            role = PlayerRole.HUNTER,
+                            captured = false,
+                            wasCaptured = true,
+                            outOfZone = false,
+                            secretCode = ""
+                        )
+                    } else {
+                        updatedAgent.copy(
+                            captured = true,
+                            wasCaptured = true,
+                            outOfZone = false
+                        )
+                    }
+                    pings.removeAll { it.agentId == updatedAgent.id }
+                    if (updatedAgent.isHuman) {
+                        humanWasCapturedNow = true
+                        lastCapturedIdNow = "human"
+                    } else {
+                        lastCapturedIdNow = updatedAgent.id
+                    }
+                    val pMsg = if (convert) {
+                        "${updatedAgent.callsign} hors zone à temps : converti en Chasseur !"
+                    } else {
+                        "${updatedAgent.callsign} hors zone à temps : éliminé !"
+                    }
+                    events.add(0, makeEvent(nextElapsed, pMsg, EventSeverity.CRITICAL))
+                }
+            }
+
+            // Validation d'extraction finale en mode local/solo.
+            if (!remoteGuestMode &&
+                nextExtraction != null &&
+                nextExtraction.subPhase == ExtractionSubPhase.FINAL_HOLD &&
+                updatedAgent.isHuman &&
+                updatedAgent.role == PlayerRole.RUNNER &&
+                !updatedAgent.captured &&
+                !updatedAgent.extracted
+            ) {
+                val inFinal = GeoUtils.distanceMeters(
+                    nextExtraction.activeZoneCenter,
+                    updatedAgent.position
+                ) <= nextExtraction.zoneRadiusMeters + humanGpsTolerance
+                if (inFinal && nextExtraction.finalHoldProgressSeconds >= nextExtraction.finalHoldTargetSeconds) {
+                    updatedAgent = updatedAgent.copy(extracted = true, outOfZone = false)
+                    pings.removeAll { it.agentId == updatedAgent.id }
+                    events.add(
+                        0,
+                        makeEvent(
+                            nextElapsed,
+                            "${updatedAgent.callsign} extrait (+${ManhuntScoring.POINTS_EXTRACTION_SUCCESS} pts) !",
+                            EventSeverity.SUCCESS
+                        )
+                    )
+                }
+            }
+
+            if (!updatedAgent.isHuman) {
+                if (updatedAgent.role == PlayerRole.HUNTER || updatedAgent.captured || updatedAgent.extracted) {
+                    pings.removeAll { it.agentId == updatedAgent.id && it.isOutOfZoneAlert }
+                    updatedAgent.copy(outOfZone = false)
                 } else {
-                    agent.copy(survivalSeconds = agent.survivalSeconds + survivalInc)
+                    updatedAgent.copy(survivalSeconds = updatedAgent.survivalSeconds + survivalInc)
                 }
             } else {
-                // Les chasseurs ne sont jamais révélés lorsqu'ils sortent de la zone.
-                val isActiveRunner = agent.role == PlayerRole.RUNNER && !agent.captured
-                val oob = isActiveRunner && !state.config.isInsidePlayBoundary(agent.position, newRadius, humanGpsTolerance)
-                if (oob && !agent.outOfZone) {
+                val isActiveRunner = updatedAgent.role == PlayerRole.RUNNER && !updatedAgent.captured && !updatedAgent.extracted
+                val oob = isActiveRunner && !isExtractionTransition && !state.config.isInsidePlayBoundary(
+                    point = updatedAgent.position,
+                    activeCircleRadiusMeters = newRadius,
+                    gpsToleranceMeters = humanGpsTolerance,
+                    activeCircleCenter = activeCenter
+                )
+                if (oob && !updatedAgent.outOfZone) {
                     events.add(0, makeEvent(nextElapsed, "Hors zone ! Position révélée aux chasseurs.", EventSeverity.CRITICAL))
                 }
                 if (oob && nextPhase != MatchPhase.PREPARATION && nextElapsed % 2 == 0) {
-                    pings.removeAll { it.agentId == agent.id && it.isOutOfZoneAlert }
+                    pings.removeAll { it.agentId == updatedAgent.id && it.isOutOfZoneAlert }
                     pings.add(
                         0,
                         PingMarker(
                             id = "ping_${pingCounter.incrementAndGet()}",
-                            agentId = agent.id,
-                            callsign = agent.callsign,
-                            position = agent.position,
+                            agentId = updatedAgent.id,
+                            callsign = updatedAgent.callsign,
+                            position = updatedAgent.position,
                             emittedAtSecond = nextElapsed,
                             isOutOfZoneAlert = true,
-                            avatarData = agent.avatarData
+                            avatarData = updatedAgent.avatarData
                         )
                     )
                 } else if (!oob) {
-                    pings.removeAll { it.agentId == agent.id && it.isOutOfZoneAlert }
+                    pings.removeAll { it.agentId == updatedAgent.id && it.isOutOfZoneAlert }
                 }
-                agent.copy(
+                updatedAgent.copy(
                     outOfZone = oob,
-                    survivalSeconds = agent.survivalSeconds + survivalInc
+                    survivalSeconds = updatedAgent.survivalSeconds + survivalInc
                 )
             }
         }
@@ -403,7 +770,7 @@ class ManhuntEngine {
             val oppositeCandidates = if (updatedHuman.role == PlayerRole.RUNNER) {
                 zonedAgents.filter { it.role == PlayerRole.HUNTER && (it.position.latitude != 0.0 || it.position.longitude != 0.0) }
             } else {
-                zonedAgents.filter { it.role == PlayerRole.RUNNER && !it.captured && (it.position.latitude != 0.0 || it.position.longitude != 0.0) }
+                zonedAgents.filter { it.role == PlayerRole.RUNNER && !it.captured && !it.extracted && (it.position.latitude != 0.0 || it.position.longitude != 0.0) }
             }
             val closest = oppositeCandidates.minByOrNull { GeoUtils.distanceMeters(updatedHuman.position, it.position) }
             if (closest != null) {
@@ -411,11 +778,11 @@ class ManhuntEngine {
                 nearestBearing = GeoUtils.bearingDegrees(updatedHuman.position, closest.position)
             }
 
-            if (nextPhase == MatchPhase.HUNTING && updatedHuman.role == PlayerRole.RUNNER && !updatedHuman.captured) {
+            if (nextPhase == MatchPhase.HUNTING && updatedHuman.role == PlayerRole.RUNNER && !updatedHuman.captured && !updatedHuman.extracted) {
                 nextSurvivalSeconds += 1
             }
 
-            if (updatedHuman.role == PlayerRole.RUNNER && !updatedHuman.captured && nearestDist != null) {
+            if (updatedHuman.role == PlayerRole.RUNNER && !updatedHuman.captured && !updatedHuman.extracted && nearestDist != null) {
                 if (nearestDist < 55.0) {
                     wasInDanger = true
                 } else if (wasInDanger && nearestDist > 100.0) {
@@ -437,12 +804,16 @@ class ManhuntEngine {
                 nextZoneRadiusMeters = nextTargetRadius,
                 isStormWaveShrinking = stormSnapshot.isShrinkingNow,
                 stormNextWaveInSeconds = stormSnapshot.nextWaveInSeconds,
+                extractionState = nextExtraction,
+                grandHuntState = nextGrandHunt,
                 agents = zonedAgents,
                 pings = pings.take(16),
                 events = events.take(20),
                 humanCapturesCount = state.humanCapturesCount,
                 humanEvasionsCount = evasions,
                 humanSurvivalSeconds = nextSurvivalSeconds,
+                humanWasCaptured = humanWasCapturedNow,
+                lastCapturedAgentId = lastCapturedIdNow,
                 wasInProximityDanger = wasInDanger,
                 nearestThreatOrTargetMeters = nearestDist,
                 nearestThreatOrTargetBearingDeg = nearestBearing
@@ -456,15 +827,23 @@ class ManhuntEngine {
         if (state.phase == MatchPhase.FINISHED) return state
 
         val runners = state.agents.filter { it.role == PlayerRole.RUNNER }
-        val activeRunners = runners.filter { !it.captured }
+        val activeRunners = runners.filter { !it.captured && !it.extracted }
+        val extractedRunnersCount = state.agents.count { it.extracted }
         val hadRunners = runners.isNotEmpty() ||
             state.config.runnerCount > 0 ||
             state.config.lobbyPlayers.any { it.role == PlayerRole.RUNNER } ||
             state.humanCapturesCount > 0
 
         val outcome: MatchOutcome? = when {
+            hadRunners && activeRunners.isEmpty() && extractedRunnersCount > 0 -> MatchOutcome.RUNNERS_WIN
             hadRunners && activeRunners.isEmpty() -> MatchOutcome.HUNTERS_WIN
-            state.remainingSeconds <= 0 -> MatchOutcome.RUNNERS_WIN
+            state.remainingSeconds <= 0 -> {
+                if (state.config.gameMode == GameMode.EXTRACTION) {
+                    if (extractedRunnersCount > 0) MatchOutcome.RUNNERS_WIN else MatchOutcome.HUNTERS_WIN
+                } else {
+                    MatchOutcome.RUNNERS_WIN
+                }
+            }
             else -> null
         }
 
@@ -482,6 +861,9 @@ class ManhuntEngine {
         )
         val breakdown = finishedBase.scoreBreakdown
         val bonusParts = buildList {
+            if (breakdown.extractionBonus > 0) {
+                add("+${breakdown.extractionBonus} pts extraction")
+            }
             if (breakdown.victoryBonus > 0) {
                 val x2Label = if (breakdown.uncapturedRunnerWinMultiplierApplied) " (×2)" else ""
                 add("+${breakdown.victoryBonus} pts victoire$x2Label")
@@ -572,7 +954,6 @@ class ManhuntEngine {
                         activeWaveIndex = completedWaves
                     )
                 } else if (offsetInCycle < waitDuration) {
-                    // Attente complète du délai avant de lancer la prochaine vague
                     StormZoneSnapshot(
                         currentRadiusMeters = radiusAtCycleStart,
                         nextTargetRadiusMeters = nextWaveTargetRadius,
@@ -585,7 +966,6 @@ class ManhuntEngine {
                         activeWaveIndex = completedWaves
                     )
                 } else {
-                    // Réduction progressive pendant exactement 1 minute (60s)
                     val shrinkElapsed = offsetInCycle - waitDuration
                     val shrinkProgress = shrinkElapsed.toDouble() / STORM_WAVE_SHRINK_DURATION_SECONDS.toDouble()
                     val currentR = (radiusAtCycleStart + (nextWaveTargetRadius - radiusAtCycleStart) * shrinkProgress)
@@ -620,7 +1000,7 @@ class ManhuntEngine {
 
         val existingHuman = state.humanAgent
         val humanWasActiveRunnerBefore = existingHuman != null &&
-            existingHuman.role == PlayerRole.RUNNER && !existingHuman.captured
+            existingHuman.role == PlayerRole.RUNNER && !existingHuman.captured && !existingHuman.extracted
         var humanJustCaptured = false
 
         if (existingHuman != null) {
@@ -630,11 +1010,13 @@ class ManhuntEngine {
                 if (humanWasActiveRunnerBefore && nowCapturedOrConverted) {
                     humanJustCaptured = true
                 }
+                val isExtractedNow = existingHuman.extracted || myRemote.extracted
                 existingHuman.copy(
                     role = myRemote.role,
                     captured = myRemote.captured,
+                    extracted = isExtractedNow,
                     wasCaptured = existingHuman.wasCaptured || myRemote.captured || nowCapturedOrConverted,
-                    outOfZone = if (myRemote.role == PlayerRole.RUNNER && !myRemote.captured) existingHuman.outOfZone else false,
+                    outOfZone = if (myRemote.role == PlayerRole.RUNNER && !myRemote.captured && !isExtractedNow) existingHuman.outOfZone else false,
                     secretCode = myRemote.secretCode.ifBlank { existingHuman.secretCode },
                     avatarData = myRemote.avatarData ?: existingHuman.avatarData
                 )
@@ -657,7 +1039,8 @@ class ManhuntEngine {
                 ?: rp.role
             val convertedToHunter = resolvedInitialRole == PlayerRole.RUNNER && rp.role == PlayerRole.HUNTER
             val wasCapturedFlag = (prev?.wasCaptured == true) || rp.captured || convertedToHunter
-            val survivalSec = if (rp.role == PlayerRole.RUNNER && !rp.captured) {
+            val isExtractedNow = (prev?.extracted == true) || rp.extracted
+            val survivalSec = if (rp.role == PlayerRole.RUNNER && !rp.captured && !isExtractedNow) {
                 maxOf(prev?.survivalSeconds ?: 0, currentHuntElapsed)
             } else {
                 prev?.survivalSeconds ?: 0
@@ -670,7 +1053,8 @@ class ManhuntEngine {
                 position = rp.position,
                 bearingDeg = rp.bearingDeg,
                 captured = rp.captured,
-                outOfZone = rp.role == PlayerRole.RUNNER && !rp.captured && rp.outOfZone,
+                extracted = isExtractedNow,
+                outOfZone = rp.role == PlayerRole.RUNNER && !rp.captured && !isExtractedNow && rp.outOfZone,
                 trail = trail,
                 secretCode = rp.secretCode,
                 avatarData = rp.avatarData ?: prev?.avatarData,
@@ -683,21 +1067,41 @@ class ManhuntEngine {
 
         val mergedAvatarById = mergedAgents.associate { it.id to it.avatarData }
         val updatedPings = mutableListOf<PingMarker>()
+        val isGrandHunt = state.config.gameMode == GameMode.GRAND_HUNT
+        val isGrandHuntFinalLive = state.isGrandHuntFinalLive
+        val activeBlurMeters = if (isGrandHunt && !isGrandHuntFinalLive) {
+            state.grandHuntState?.currentBlurRadiusMeters ?: 0.0
+        } else {
+            0.0
+        }
+
         remotePlayers.forEach { rp ->
             val agentId = if (rp.id == localPlayerId) "human" else rp.id
             val resolvedAvatar = rp.avatarData ?: mergedAvatarById[agentId]
-            if (rp.role == PlayerRole.RUNNER && !rp.captured) {
+            if (rp.role == PlayerRole.RUNNER && !rp.captured && !rp.extracted) {
                 val pingPos = rp.lastPingPosition
                 val pingSec = rp.lastPingAtSec
-                if (pingPos != null && pingSec != null) {
+                if (pingPos != null && pingSec != null && !isGrandHuntFinalLive) {
+                    val displayedPingPos = if (activeBlurMeters >= 5.0) {
+                        GrandHuntSolver.computeBlurredPingCenter(
+                            truePosition = pingPos,
+                            blurRadiusMeters = activeBlurMeters,
+                            modeSeed = state.config.modeSeed,
+                            runnerId = rp.id,
+                            waveTimestampSec = pingSec
+                        )
+                    } else {
+                        pingPos
+                    }
                     updatedPings += PingMarker(
                         id = "ping_remote_${agentId}_$pingSec",
                         agentId = agentId,
                         callsign = rp.callsign,
-                        position = pingPos,
+                        position = displayedPingPos,
                         emittedAtSecond = pingSec,
                         isOutOfZoneAlert = false,
-                        avatarData = resolvedAvatar
+                        avatarData = resolvedAvatar,
+                        blurRadiusMeters = activeBlurMeters
                     )
                 }
                 if (rp.outOfZone && state.phase != MatchPhase.PREPARATION) {
@@ -714,7 +1118,7 @@ class ManhuntEngine {
             }
         }
 
-        val remainingActiveRunners = mergedAgents.count { it.role == PlayerRole.RUNNER && !it.captured }
+        val remainingActiveRunners = mergedAgents.count { it.role == PlayerRole.RUNNER && !it.captured && !it.extracted }
         val normalizedServerLastCaptured = serverLastCapturedPlayerId?.takeIf { it.isNotBlank() }?.let {
             if (it == localPlayerId) "human" else it
         }
@@ -726,13 +1130,14 @@ class ManhuntEngine {
         val humanWasCapturedNow = state.humanWasCaptured || humanJustCaptured || (myRemote?.captured == true)
         val humanWasLastRunnerCapturedNow = state.humanWasLastRunnerCaptured ||
             (remainingActiveRunners == 0 &&
+                mergedAgents.none { it.extracted } &&
                 resolvedLastCapturedId == "human" &&
                 state.initialHumanRole == PlayerRole.RUNNER)
 
         val merged = recomputeScore(
             state.copy(
                 agents = mergedAgents,
-                pings = if (updatedPings.isNotEmpty() || !state.config.isHost) updatedPings else state.pings,
+                pings = if (updatedPings.isNotEmpty() || !state.config.isHost || isGrandHuntFinalLive) updatedPings else state.pings,
                 humanWasCaptured = humanWasCapturedNow,
                 lastCapturedAgentId = resolvedLastCapturedId,
                 humanWasLastRunnerCaptured = humanWasLastRunnerCapturedNow
@@ -756,7 +1161,7 @@ class ManhuntEngine {
         } ?: state.lastCapturedAgentId
 
         val human = state.humanAgent
-        val isActiveRunnerNow = human != null && human.role == PlayerRole.RUNNER && !human.captured
+        val isActiveRunnerNow = human != null && human.role == PlayerRole.RUNNER && !human.captured && !human.extracted
         val huntElapsed = (clampedElapsed - state.config.headStartSeconds).coerceAtLeast(0)
 
         if (serverStatus == "FINISHED" || serverStatus == "ABORTED") {
@@ -767,7 +1172,7 @@ class ManhuntEngine {
                 remaining
             }
             val finalElapsed = maxOf(state.elapsedSeconds, clampedElapsed).coerceAtMost(state.config.durationSeconds)
-            val targetHuntElapsed = if (resolvedOutcome == MatchOutcome.RUNNERS_WIN) {
+            val targetHuntElapsed = if (resolvedOutcome == MatchOutcome.RUNNERS_WIN && state.config.gameMode != GameMode.EXTRACTION) {
                 (state.config.durationSeconds - state.config.headStartSeconds).coerceAtLeast(0)
             } else {
                 (finalElapsed - state.config.headStartSeconds).coerceAtLeast(0)
@@ -778,7 +1183,7 @@ class ManhuntEngine {
                 state.humanSurvivalSeconds
             }
             val syncedFinalAgents = state.agents.map { agent ->
-                if (agent.role == PlayerRole.RUNNER && !agent.captured) {
+                if (agent.role == PlayerRole.RUNNER && !agent.captured && !agent.extracted) {
                     agent.copy(survivalSeconds = maxOf(agent.survivalSeconds, targetHuntElapsed))
                 } else {
                     agent
@@ -812,15 +1217,9 @@ class ManhuntEngine {
         } else {
             MatchPhase.HUNTING
         }
-        val pingInterval = state.config.pingIntervalSeconds.coerceAtLeast(1)
-        val syncedNextPing = if (syncedPhase == MatchPhase.PREPARATION) {
-            pingInterval
-        } else {
-            val mod = huntElapsed % pingInterval
-            if (mod == 0 && huntElapsed > 0) pingInterval else pingInterval - mod
-        }
 
-        val stormSnapshot = if (state.config.boundaryMode == PlayBoundaryMode.CIRCLE &&
+        val stormSnapshot = if (state.config.gameMode == GameMode.STORM &&
+            state.config.boundaryMode == PlayBoundaryMode.CIRCLE &&
             state.config.shrinkingZoneEnabled &&
             syncedPhase != MatchPhase.PREPARATION
         ) {
@@ -828,9 +1227,47 @@ class ManhuntEngine {
         } else {
             computeStormZoneSnapshot(state.config, 0)
         }
-        val updatedRadius = stormSnapshot.currentRadiusMeters
-        val updatedNextRadius = stormSnapshot.nextTargetRadiusMeters
         val humanGpsTolerance = state.lastHumanGpsAccuracyMeters.toDouble().coerceIn(0.0, 50.0)
+        val syncedExtraction = if (state.config.gameMode == GameMode.EXTRACTION) {
+            val resolvedZones = ExtractionSolver.resolveZones(state.config)
+            val finalCenter = resolvedZones.lastOrNull() ?: state.config.center
+            val inFinal = isActiveRunnerNow && human != null &&
+                GeoUtils.distanceMeters(human.position, finalCenter) <= state.config.extractionZoneRadiusMeters + humanGpsTolerance
+            ExtractionSolver.computeState(
+                config = state.config,
+                huntElapsedSeconds = if (syncedPhase == MatchPhase.PREPARATION) 0 else huntElapsed,
+                previousState = state.extractionState,
+                isHumanInsideFinalZone = inFinal,
+                incrementFinalHold = false
+            )
+        } else {
+            null
+        }
+        val syncedGrandHunt = if (state.config.gameMode == GameMode.GRAND_HUNT) {
+            GrandHuntSolver.computeState(
+                config = state.config,
+                huntElapsedSeconds = if (syncedPhase == MatchPhase.PREPARATION) 0 else huntElapsed,
+                remainingSeconds = remaining,
+                nextPingInSeconds = state.nextPingInSeconds
+            )
+        } else {
+            null
+        }
+
+        val pingInterval = (syncedGrandHunt?.currentPingIntervalSeconds ?: state.config.pingIntervalSeconds).coerceAtLeast(1)
+        val syncedNextPing = when {
+            syncedGrandHunt?.isFinalLivePhase == true -> 0
+            syncedPhase == MatchPhase.PREPARATION -> pingInterval
+            else -> {
+                val mod = huntElapsed % pingInterval
+                if (mod == 0 && huntElapsed > 0) pingInterval else pingInterval - mod
+            }
+        }
+
+        val activeCenter = syncedExtraction?.activeZoneCenter ?: state.config.center
+        val updatedRadius = syncedExtraction?.zoneRadiusMeters ?: stormSnapshot.currentRadiusMeters
+        val updatedNextRadius = syncedExtraction?.zoneRadiusMeters ?: stormSnapshot.nextTargetRadiusMeters
+        val isExtractionTransition = syncedExtraction?.subPhase == ExtractionSubPhase.TRANSITION
 
         val syncedSurvivalSeconds = if (syncedPhase == MatchPhase.HUNTING && isActiveRunnerNow) {
             maxOf(state.humanSurvivalSeconds, huntElapsed)
@@ -838,14 +1275,20 @@ class ManhuntEngine {
             state.humanSurvivalSeconds
         }
         val syncedAgents = state.agents.map { agent ->
-            val updatedSurvival = if (syncedPhase == MatchPhase.HUNTING && agent.role == PlayerRole.RUNNER && !agent.captured) {
+            val updatedSurvival = if (syncedPhase == MatchPhase.HUNTING && agent.role == PlayerRole.RUNNER && !agent.captured && !agent.extracted) {
                 maxOf(agent.survivalSeconds, huntElapsed)
             } else {
                 agent.survivalSeconds
             }
             if (agent.isHuman) {
-                val oob = agent.role == PlayerRole.RUNNER && !agent.captured &&
-                    !state.config.isInsidePlayBoundary(agent.position, updatedRadius, humanGpsTolerance)
+                val oob = agent.role == PlayerRole.RUNNER && !agent.captured && !agent.extracted &&
+                    !isExtractionTransition &&
+                    !state.config.isInsidePlayBoundary(
+                        point = agent.position,
+                        activeCircleRadiusMeters = updatedRadius,
+                        gpsToleranceMeters = humanGpsTolerance,
+                        activeCircleCenter = activeCenter
+                    )
                 agent.copy(survivalSeconds = updatedSurvival, outOfZone = oob)
             } else {
                 agent.copy(survivalSeconds = updatedSurvival)
@@ -863,6 +1306,8 @@ class ManhuntEngine {
                 nextZoneRadiusMeters = updatedNextRadius,
                 isStormWaveShrinking = stormSnapshot.isShrinkingNow,
                 stormNextWaveInSeconds = stormSnapshot.nextWaveInSeconds,
+                extractionState = syncedExtraction,
+                grandHuntState = syncedGrandHunt,
                 agents = syncedAgents,
                 humanSurvivalSeconds = syncedSurvivalSeconds,
                 lastCapturedAgentId = normalizedServerLastCaptured
@@ -900,5 +1345,6 @@ data class RemoteAgentSync(
     val lastPingPosition: GeoPoint? = null,
     val lastPingAtSec: Int? = null,
     val secretCode: String = "",
-    val avatarData: String? = null
+    val avatarData: String? = null,
+    val extracted: Boolean = false
 )

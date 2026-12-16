@@ -84,6 +84,14 @@ enum class GameMode(
     STORM(
         labelFr = "Tempête",
         descriptionFr = "Zone circulaire qui rétrécit au fil du temps (cercle obligatoire et réglable)."
+    ),
+    EXTRACTION(
+        labelFr = "Extraction",
+        descriptionFr = "Enchaînez plusieurs zones de même taille (3 pings à survivre par zone) jusqu'à l'extraction finale."
+    ),
+    GRAND_HUNT(
+        labelFr = "Grande échelle",
+        descriptionFr = "Traque longue (1h à 6h) : pings flous et lents accélérant jusqu'à 5 min de position LIVE."
     )
 }
 
@@ -103,24 +111,62 @@ object MatchLimits {
     const val MAX_DURATION_MINUTES = 120
     const val MIN_DURATION_SECONDS = MIN_DURATION_MINUTES * 60
     const val MAX_DURATION_SECONDS = MAX_DURATION_MINUTES * 60 // 120 min (2 h)
-    const val MIN_ZONE_RADIUS_METERS = 100.0
+    const val MIN_GRAND_HUNT_DURATION_MINUTES = 60 // 1 h minimum
+    const val MAX_GRAND_HUNT_DURATION_MINUTES = 360 // 6 h maximum
+    const val MIN_GRAND_HUNT_DURATION_SECONDS = MIN_GRAND_HUNT_DURATION_MINUTES * 60
+    const val MAX_GRAND_HUNT_DURATION_SECONDS = MAX_GRAND_HUNT_DURATION_MINUTES * 60
+    const val MIN_ZONE_RADIUS_METERS = 50.0
     const val MAX_ZONE_RADIUS_METERS = 20_000.0 // 20 km
+    const val MAX_GRAND_HUNT_ZONE_RADIUS_METERS = 50_000.0 // 50 km
     const val MIN_STORM_MIN_RADIUS_METERS = 50.0
     const val MAX_STORM_MIN_RADIUS_METERS = 10_000.0 // 10 km
+
+    // Extraction limits
+    const val MIN_EXTRACTION_PHASES = 2
+    const val MAX_EXTRACTION_PHASES = 5
+    const val MIN_EXTRACTION_ZONE_RADIUS_METERS = 50.0
+    const val MAX_EXTRACTION_ZONE_RADIUS_METERS = 500.0
+    const val MIN_EXTRACTION_TRANSITION_SECONDS = 60
+    const val MAX_EXTRACTION_TRANSITION_SECONDS = 600
+    const val MIN_EXTRACTION_HOLD_SECONDS = 0
+    const val MAX_EXTRACTION_HOLD_SECONDS = 120
+    const val MIN_EXTRACTION_INTER_ZONE_METERS = 200.0
+    const val MAX_EXTRACTION_INTER_ZONE_METERS = 3_000.0
+
+    // Grand Hunt limits
+    const val MIN_GRAND_HUNT_BLUR_METERS = 300.0
+    const val MAX_GRAND_HUNT_BLUR_METERS = 5_000.0
+    const val MIN_GRAND_HUNT_START_PING_SECONDS = 180 // 3 min
+    const val MAX_GRAND_HUNT_START_PING_SECONDS = 900 // 15 min
+    const val MIN_GRAND_HUNT_END_PING_SECONDS = 30
+    const val MAX_GRAND_HUNT_END_PING_SECONDS = 120
+    const val DEFAULT_GRAND_HUNT_FINAL_LIVE_SECONDS = 300 // 5 dernières minutes en LIVE
 
     val PING_INTERVAL_STOPS = listOf(15, 30, 45, 60, 90, 120, 180, 240, 300, 360, 420, 480, 540, 600, 720, 900)
     val STORM_WAVE_INTERVAL_STOPS = listOf(30, 45, 60, 90, 120, 180, 240, 300, 360, 420, 480, 540, 600, 720, 900)
     val HEAD_START_STOPS = listOf(0, 15, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600, 720, 900)
     val DURATION_MINUTES_STOPS = listOf(5, 10, 15, 20, 30, 45, 60, 75, 90, 120)
+    val GRAND_HUNT_DURATION_MINUTES_STOPS = listOf(60, 90, 120, 180, 240, 300, 360)
     val ZONE_RADIUS_STOPS_METERS = listOf(
         100.0, 150.0, 200.0, 300.0, 400.0, 500.0, 750.0,
         1_000.0, 1_500.0, 2_000.0, 3_000.0, 4_000.0, 5_000.0,
         7_500.0, 10_000.0, 15_000.0, 20_000.0
     )
+    val GRAND_HUNT_ZONE_RADIUS_STOPS_METERS = listOf(
+        500.0, 1_000.0, 2_000.0, 3_000.0, 5_000.0, 7_500.0,
+        10_000.0, 15_000.0, 20_000.0, 30_000.0, 40_000.0, 50_000.0
+    )
     val STORM_MIN_RADIUS_STOPS_METERS = listOf(
         50.0, 75.0, 100.0, 150.0, 200.0, 300.0, 500.0, 750.0,
         1_000.0, 1_500.0, 2_000.0, 3_000.0, 5_000.0, 7_500.0, 10_000.0
     )
+    val EXTRACTION_ZONE_RADIUS_STOPS_METERS = listOf(50.0, 75.0, 100.0, 120.0, 150.0, 200.0, 250.0, 300.0, 400.0, 500.0)
+    val EXTRACTION_TRANSITION_STOPS_SECONDS = listOf(60, 90, 120, 180, 240, 300, 420, 600)
+    val EXTRACTION_HOLD_STOPS_SECONDS = listOf(0, 15, 30, 45, 60, 90, 120)
+    val EXTRACTION_INTER_ZONE_DISTANCE_STOPS_METERS = listOf(200.0, 300.0, 400.0, 500.0, 750.0, 1_000.0, 1_500.0, 2_000.0, 3_000.0)
+    val GRAND_HUNT_BLUR_STOPS_METERS = listOf(300.0, 500.0, 750.0, 1_000.0, 1_500.0, 2_000.0, 3_000.0, 5_000.0)
+    val GRAND_HUNT_START_PING_STOPS_SECONDS = listOf(180, 240, 300, 420, 600, 720, 900)
+    val GRAND_HUNT_END_PING_STOPS_SECONDS = listOf(30, 45, 60, 90, 120)
 
     fun nearestIntStopIndex(stops: List<Int>, value: Int): Int {
         if (stops.isEmpty()) return 0
@@ -153,6 +199,8 @@ object MatchLimits {
     fun formatIntervalShort(seconds: Int): String = when {
         seconds <= 0 -> "0s"
         seconds < 60 -> "${seconds}s"
+        seconds >= 3600 && seconds % 3600 == 0 -> "${seconds / 3600} h"
+        seconds >= 3600 -> "${seconds / 3600}h ${(seconds % 3600) / 60}m"
         seconds % 60 == 0 -> "${seconds / 60} min"
         else -> "${seconds / 60}m ${seconds % 60}s"
     }
@@ -181,6 +229,24 @@ data class MatchConfig(
     val stormShrinkPercentPerWave: Int = 15,
     val stormMinRadiusMeters: Double = 100.0,
     val capturedBecomesHunter: Boolean = false,
+    val explicitGameMode: GameMode? = null,
+    val modeSeed: Int = 433454,
+    // Extraction mode configuration
+    val extractionPhaseCount: Int = 3,
+    val extractionZoneRadiusMeters: Double = 120.0,
+    val extractionPingsPerPhase: Int = ExtractionSolver.DEFAULT_PINGS_PER_PHASE,
+    val extractionTransitionSeconds: Int = 120,
+    val extractionHoldSeconds: Int = 30,
+    val extractionPenaltyMode: ExtractionPenaltyMode = ExtractionPenaltyMode.ELIMINATE,
+    val extractionPlacementMode: ExtractionPlacementMode = ExtractionPlacementMode.RANDOMIZED,
+    val extractionInterZoneDistanceMeters: Double = 500.0,
+    val extractionZones: List<GeoPoint> = emptyList(),
+    val extractionZonesOsmVerified: Boolean = false,
+    // Grand Hunt mode configuration
+    val grandHuntInitialBlurMeters: Double = 1_000.0,
+    val grandHuntStartPingSeconds: Int = 600,
+    val grandHuntEndPingSeconds: Int = 45,
+    val grandHuntFinalLiveSeconds: Int = MatchLimits.DEFAULT_GRAND_HUNT_FINAL_LIVE_SECONDS,
     val hunterCount: Int = 1,
     val runnerCount: Int = 0
 ) {
@@ -192,9 +258,11 @@ data class MatchConfig(
 
     val gameMode: GameMode
         get() = when {
+            explicitGameMode == GameMode.EXTRACTION -> GameMode.EXTRACTION
+            explicitGameMode == GameMode.GRAND_HUNT -> GameMode.GRAND_HUNT
             shrinkingZoneEnabled -> GameMode.STORM
             capturedBecomesHunter -> GameMode.ZOMBIE
-            else -> GameMode.CLASSIC
+            else -> explicitGameMode ?: GameMode.CLASSIC
         }
 
     fun withGameMode(
@@ -202,18 +270,57 @@ data class MatchConfig(
         fallbackCenter: GeoPoint = center
     ): MatchConfig = when (mode) {
         GameMode.CLASSIC -> copy(
+            explicitGameMode = GameMode.CLASSIC,
             capturedBecomesHunter = false,
-            shrinkingZoneEnabled = false
+            shrinkingZoneEnabled = false,
+            durationSeconds = durationSeconds.coerceIn(MatchLimits.MIN_DURATION_SECONDS, MatchLimits.MAX_DURATION_SECONDS),
+            initialRadiusMeters = initialRadiusMeters.coerceIn(MatchLimits.MIN_ZONE_RADIUS_METERS, MatchLimits.MAX_ZONE_RADIUS_METERS)
         )
         GameMode.ZOMBIE -> copy(
+            explicitGameMode = GameMode.ZOMBIE,
             capturedBecomesHunter = true,
-            shrinkingZoneEnabled = false
+            shrinkingZoneEnabled = false,
+            durationSeconds = durationSeconds.coerceIn(MatchLimits.MIN_DURATION_SECONDS, MatchLimits.MAX_DURATION_SECONDS),
+            initialRadiusMeters = initialRadiusMeters.coerceIn(MatchLimits.MIN_ZONE_RADIUS_METERS, MatchLimits.MAX_ZONE_RADIUS_METERS)
         )
         GameMode.STORM -> copy(
+            explicitGameMode = GameMode.STORM,
             capturedBecomesHunter = false,
             shrinkingZoneEnabled = true,
             boundaryMode = PlayBoundaryMode.CIRCLE,
-            center = fallbackCenter
+            center = fallbackCenter,
+            durationSeconds = durationSeconds.coerceIn(MatchLimits.MIN_DURATION_SECONDS, MatchLimits.MAX_DURATION_SECONDS),
+            initialRadiusMeters = initialRadiusMeters.coerceIn(100.0, MatchLimits.MAX_ZONE_RADIUS_METERS)
+        )
+        GameMode.EXTRACTION -> {
+            val base = copy(
+                explicitGameMode = GameMode.EXTRACTION,
+                capturedBecomesHunter = extractionPenaltyMode == ExtractionPenaltyMode.CONVERT_TO_HUNTER,
+                shrinkingZoneEnabled = false,
+                boundaryMode = PlayBoundaryMode.CIRCLE,
+                center = fallbackCenter,
+                initialRadiusMeters = extractionZoneRadiusMeters.coerceIn(
+                    MatchLimits.MIN_EXTRACTION_ZONE_RADIUS_METERS,
+                    MatchLimits.MAX_EXTRACTION_ZONE_RADIUS_METERS
+                )
+            )
+            val minDuration = ExtractionSolver.requiredMinimumDurationSeconds(base)
+            base.copy(
+                durationSeconds = maxOf(base.durationSeconds, minDuration)
+                    .coerceIn(MatchLimits.MIN_DURATION_SECONDS, MatchLimits.MAX_DURATION_SECONDS)
+            )
+        }
+        GameMode.GRAND_HUNT -> copy(
+            explicitGameMode = GameMode.GRAND_HUNT,
+            capturedBecomesHunter = false,
+            shrinkingZoneEnabled = false,
+            center = fallbackCenter,
+            durationSeconds = durationSeconds
+                .coerceAtLeast(MatchLimits.MIN_GRAND_HUNT_DURATION_SECONDS)
+                .coerceAtMost(MatchLimits.MAX_GRAND_HUNT_DURATION_SECONDS),
+            initialRadiusMeters = if (initialRadiusMeters < 500.0) 2_000.0 else initialRadiusMeters.coerceAtMost(
+                MatchLimits.MAX_GRAND_HUNT_ZONE_RADIUS_METERS
+            )
         )
     }
 
@@ -236,13 +343,14 @@ data class MatchConfig(
     fun isInsidePlayBoundary(
         point: GeoPoint,
         activeCircleRadiusMeters: Double = initialRadiusMeters,
-        gpsToleranceMeters: Double = 0.0
+        gpsToleranceMeters: Double = 0.0,
+        activeCircleCenter: GeoPoint = center
     ): Boolean {
         val safeTolerance = gpsToleranceMeters.coerceIn(0.0, 50.0)
         return when (boundaryMode) {
             PlayBoundaryMode.NONE -> true
             PlayBoundaryMode.CIRCLE -> {
-                GeoUtils.distanceMeters(center, point) <= activeCircleRadiusMeters + safeTolerance
+                GeoUtils.distanceMeters(activeCircleCenter, point) <= activeCircleRadiusMeters + safeTolerance
             }
             PlayBoundaryMode.POLYGON -> {
                 if (boundaryPolygon.size < 3) true
@@ -270,6 +378,13 @@ object MatchQrCodec {
         val assignedForGuest = config.lobbyPlayers
             .firstOrNull { !it.isHost }?.role ?: config.guestAssignedRole
         val hostRole = config.lobbyPlayers.firstOrNull { it.isHost }?.role ?: config.playerRole
+        val extZonesStr = if (config.gameMode == GameMode.EXTRACTION && config.extractionZones.isNotEmpty()) {
+            config.extractionZones.take(MatchLimits.MAX_EXTRACTION_PHASES).joinToString(";") {
+                String.format(Locale.US, "%.5f,%.5f", it.latitude, it.longitude)
+            }
+        } else {
+            ""
+        }
         return listOf(
             PREFIX,
             config.sessionCode,
@@ -290,7 +405,20 @@ object MatchQrCodec {
             config.stormShrinkMode.name,
             config.stormWaveIntervalSeconds.toString(),
             config.stormShrinkPercentPerWave.toString(),
-            config.stormMinRadiusMeters.toInt().toString()
+            config.stormMinRadiusMeters.toInt().toString(),
+            config.gameMode.name,
+            config.modeSeed.toString(),
+            config.extractionPhaseCount.toString(),
+            config.extractionZoneRadiusMeters.toInt().toString(),
+            config.extractionTransitionSeconds.toString(),
+            config.extractionHoldSeconds.toString(),
+            config.extractionPenaltyMode.name,
+            config.extractionPlacementMode.name,
+            config.extractionInterZoneDistanceMeters.toInt().toString(),
+            extZonesStr,
+            config.grandHuntInitialBlurMeters.toInt().toString(),
+            config.grandHuntStartPingSeconds.toString(),
+            config.grandHuntEndPingSeconds.toString()
         ).joinToString("|")
     }
 
@@ -309,10 +437,27 @@ object MatchQrCodec {
             val lat = parts[3].toDoubleOrNull()?.takeIf { it.isFinite() && it in -90.0..90.0 } ?: return null
             val lon = parts[4].toDoubleOrNull()?.takeIf { it.isFinite() && it in -180.0..180.0 } ?: return null
             val mode = PlayBoundaryMode.entries.firstOrNull { it.name == parts[5] } ?: PlayBoundaryMode.NONE
+            val explicitMode = parts.getOrNull(20)?.let { m -> GameMode.entries.firstOrNull { it.name == m } }
+            val maxAllowedRadius = if (explicitMode == GameMode.GRAND_HUNT) {
+                MatchLimits.MAX_GRAND_HUNT_ZONE_RADIUS_METERS
+            } else {
+                MatchLimits.MAX_ZONE_RADIUS_METERS
+            }
+            val minAllowedDuration = if (explicitMode == GameMode.GRAND_HUNT) {
+                MatchLimits.MIN_GRAND_HUNT_DURATION_SECONDS
+            } else {
+                MatchLimits.MIN_DURATION_SECONDS
+            }
+            val maxAllowedDuration = if (explicitMode == GameMode.GRAND_HUNT) {
+                MatchLimits.MAX_GRAND_HUNT_DURATION_SECONDS
+            } else {
+                MatchLimits.MAX_DURATION_SECONDS
+            }
             val radius = parts[6].toDoubleOrNull()?.takeIf { it.isFinite() }
-                ?.coerceIn(MatchLimits.MIN_ZONE_RADIUS_METERS, MatchLimits.MAX_ZONE_RADIUS_METERS) ?: 500.0
+                ?.coerceIn(MatchLimits.MIN_ZONE_RADIUS_METERS, maxAllowedRadius) ?: 500.0
             val duration = parts[7].toIntOrNull()
-                ?.coerceIn(MatchLimits.MIN_DURATION_SECONDS, MatchLimits.MAX_DURATION_SECONDS) ?: 600
+                ?.coerceIn(minAllowedDuration, maxAllowedDuration)
+                ?: if (explicitMode == GameMode.GRAND_HUNT) 7200 else 600
             val ping = parts[8].toIntOrNull()
                 ?.coerceIn(MatchLimits.MIN_PING_INTERVAL_SECONDS, MatchLimits.MAX_PING_INTERVAL_SECONDS) ?: 30
             val headStart = parts[9].toIntOrNull()
@@ -353,6 +498,40 @@ object MatchQrCodec {
                 ?.takeIf { it.isFinite() }
                 ?.coerceIn(30.0, (radius - 25.0).coerceAtLeast(30.0)) ?: 100.0
 
+            val modeSeed = parts.getOrNull(21)?.toIntOrNull() ?: rawSessionCode.hashCode()
+            val extPhases = parts.getOrNull(22)?.toIntOrNull()
+                ?.coerceIn(MatchLimits.MIN_EXTRACTION_PHASES, MatchLimits.MAX_EXTRACTION_PHASES) ?: 3
+            val extRadius = parts.getOrNull(23)?.toDoubleOrNull()?.takeIf { it.isFinite() }
+                ?.coerceIn(MatchLimits.MIN_EXTRACTION_ZONE_RADIUS_METERS, MatchLimits.MAX_EXTRACTION_ZONE_RADIUS_METERS) ?: 120.0
+            val extTransition = parts.getOrNull(24)?.toIntOrNull()
+                ?.coerceIn(MatchLimits.MIN_EXTRACTION_TRANSITION_SECONDS, MatchLimits.MAX_EXTRACTION_TRANSITION_SECONDS) ?: 120
+            val extHold = parts.getOrNull(25)?.toIntOrNull()
+                ?.coerceIn(MatchLimits.MIN_EXTRACTION_HOLD_SECONDS, MatchLimits.MAX_EXTRACTION_HOLD_SECONDS) ?: 30
+            val extPenalty = parts.getOrNull(26)?.let { p ->
+                ExtractionPenaltyMode.entries.firstOrNull { it.name == p }
+            } ?: ExtractionPenaltyMode.ELIMINATE
+            val extPlacement = parts.getOrNull(27)?.let { p ->
+                ExtractionPlacementMode.entries.firstOrNull { it.name == p }
+            } ?: ExtractionPlacementMode.RANDOMIZED
+            val extInterDist = parts.getOrNull(28)?.toDoubleOrNull()?.takeIf { it.isFinite() }
+                ?.coerceIn(MatchLimits.MIN_EXTRACTION_INTER_ZONE_METERS, MatchLimits.MAX_EXTRACTION_INTER_ZONE_METERS) ?: 500.0
+            val extZones = parts.getOrNull(29)?.takeIf { it.isNotBlank() }?.split(";")
+                ?.take(MatchLimits.MAX_EXTRACTION_PHASES)
+                ?.mapNotNull { pair ->
+                    val coords = pair.split(",")
+                    val zLat = coords.getOrNull(0)?.toDoubleOrNull()
+                    val zLon = coords.getOrNull(1)?.toDoubleOrNull()
+                    if (zLat != null && zLon != null && zLat.isFinite() && zLon.isFinite() && zLat in -90.0..90.0 && zLon in -180.0..180.0) {
+                        GeoPoint(zLat, zLon)
+                    } else null
+                } ?: emptyList()
+            val ghBlur = parts.getOrNull(30)?.toDoubleOrNull()?.takeIf { it.isFinite() }
+                ?.coerceIn(MatchLimits.MIN_GRAND_HUNT_BLUR_METERS, MatchLimits.MAX_GRAND_HUNT_BLUR_METERS) ?: 1_000.0
+            val ghStartPing = parts.getOrNull(31)?.toIntOrNull()
+                ?.coerceIn(MatchLimits.MIN_GRAND_HUNT_START_PING_SECONDS, MatchLimits.MAX_GRAND_HUNT_START_PING_SECONDS) ?: 600
+            val ghEndPing = parts.getOrNull(32)?.toIntOrNull()
+                ?.coerceIn(MatchLimits.MIN_GRAND_HUNT_END_PING_SECONDS, MatchLimits.MAX_GRAND_HUNT_END_PING_SECONDS) ?: 45
+
             val finalCenter = if (mode == PlayBoundaryMode.POLYGON && poly.size >= 3) {
                 GeoUtils.polygonCentroid(poly)
             } else {
@@ -362,8 +541,21 @@ object MatchQrCodec {
                 LobbyPlayer(id = "host_remote", callsign = hostName, role = hostRole, isHuman = true, isHost = true),
                 LobbyPlayer(id = "human", callsign = joinerCallsign, role = assignedRole, isHuman = true, isHost = false)
             )
-            val normalizedBoundaryMode = if (shrink) PlayBoundaryMode.CIRCLE else mode
-            val normalizedConvert = if (shrink) false else convert
+            val resolvedMode = explicitMode ?: when {
+                shrink -> GameMode.STORM
+                convert -> GameMode.ZOMBIE
+                else -> GameMode.CLASSIC
+            }
+            val normalizedBoundaryMode = if (resolvedMode == GameMode.STORM || resolvedMode == GameMode.EXTRACTION) {
+                PlayBoundaryMode.CIRCLE
+            } else {
+                mode
+            }
+            val normalizedConvert = when (resolvedMode) {
+                GameMode.ZOMBIE -> true
+                GameMode.EXTRACTION -> extPenalty == ExtractionPenaltyMode.CONVERT_TO_HUNTER
+                else -> false
+            }
             return MatchConfig(
                 sessionCode = rawSessionCode,
                 arenaName = parts[2].trim().take(32).ifBlank { "Salon QR" },
@@ -382,12 +574,25 @@ object MatchQrCodec {
                 durationSeconds = duration,
                 pingIntervalSeconds = ping,
                 headStartSeconds = headStart,
-                shrinkingZoneEnabled = shrink,
+                shrinkingZoneEnabled = resolvedMode == GameMode.STORM,
                 stormShrinkMode = stormMode,
                 stormWaveIntervalSeconds = stormWaveInterval,
                 stormShrinkPercentPerWave = stormShrinkPercent,
                 stormMinRadiusMeters = stormMinRadius,
-                capturedBecomesHunter = normalizedConvert
+                capturedBecomesHunter = normalizedConvert,
+                explicitGameMode = resolvedMode,
+                modeSeed = modeSeed,
+                extractionPhaseCount = extPhases,
+                extractionZoneRadiusMeters = extRadius,
+                extractionTransitionSeconds = extTransition,
+                extractionHoldSeconds = extHold,
+                extractionPenaltyMode = extPenalty,
+                extractionPlacementMode = extPlacement,
+                extractionInterZoneDistanceMeters = extInterDist,
+                extractionZones = extZones,
+                grandHuntInitialBlurMeters = ghBlur,
+                grandHuntStartPingSeconds = ghStartPing,
+                grandHuntEndPingSeconds = ghEndPing
             )
         }
         return null
@@ -402,6 +607,7 @@ data class AgentState(
     val position: GeoPoint,
     val bearingDeg: Double = 0.0,
     val captured: Boolean = false,
+    val extracted: Boolean = false,
     val outOfZone: Boolean = false,
     val trail: List<GeoPoint> = emptyList(),
     val secretCode: String = "",
@@ -419,7 +625,8 @@ data class PingMarker(
     val position: GeoPoint,
     val emittedAtSecond: Int,
     val isOutOfZoneAlert: Boolean = false,
-    val avatarData: String? = null
+    val avatarData: String? = null,
+    val blurRadiusMeters: Double = 0.0
 )
 
 data class TacticalEvent(
@@ -442,17 +649,19 @@ data class MatchScoreBreakdown(
     val capturesCount: Int = 0,
     val capturePoints: Int = 0,
     val lastRunnerCapturedBonus: Int = 0,
+    val extractionBonus: Int = 0,
     val victoryBonus: Int = 0,
     val uncapturedRunnerWinMultiplierApplied: Boolean = false
 ) {
     val total: Int
-        get() = survivalPoints + capturePoints + lastRunnerCapturedBonus + victoryBonus
+        get() = survivalPoints + capturePoints + lastRunnerCapturedBonus + extractionBonus + victoryBonus
 }
 
 data class AgentPostGameScore(
     val agent: AgentState,
     val wasCaptured: Boolean,
     val wasLastRunnerCaptured: Boolean,
+    val wasExtracted: Boolean = false,
     val won: Boolean,
     val breakdown: MatchScoreBreakdown
 )
@@ -461,6 +670,7 @@ object ManhuntScoring {
     const val POINTS_PER_SURVIVED_MINUTE = 5
     const val POINTS_PER_CAPTURE = 25
     const val POINTS_LAST_RUNNER_CAPTURED = 100
+    const val POINTS_EXTRACTION_SUCCESS = 200
     const val POINTS_RUNNER_WIN_BASE = 150
     const val RUNNER_UNCAPTURED_MULTIPLIER = 2
     const val POINTS_HUNTER_WIN = 300
@@ -472,7 +682,8 @@ object ManhuntScoring {
         humanSurvivalSeconds: Int,
         humanCapturesCount: Int,
         humanWasCaptured: Boolean,
-        humanWasLastRunnerCaptured: Boolean
+        humanWasLastRunnerCaptured: Boolean,
+        humanExtracted: Boolean = false
     ): MatchScoreBreakdown {
         val survivalMinutes = (humanSurvivalSeconds.coerceAtLeast(0)) / 60
         val survivalPoints = if (initialRole == PlayerRole.RUNNER || currentRole == PlayerRole.RUNNER) {
@@ -486,6 +697,7 @@ object ManhuntScoring {
         } else {
             0
         }
+        val extractionBonus = if (humanExtracted) POINTS_EXTRACTION_SUCCESS else 0
         var uncapturedX2 = false
         val victoryBonus = when (outcome) {
             MatchOutcome.HUNTERS_WIN -> {
@@ -515,6 +727,7 @@ object ManhuntScoring {
             capturesCount = humanCapturesCount.coerceAtLeast(0),
             capturePoints = capturePoints,
             lastRunnerCapturedBonus = lastRunnerBonus,
+            extractionBonus = extractionBonus,
             victoryBonus = victoryBonus,
             uncapturedRunnerWinMultiplierApplied = uncapturedX2
         )
@@ -532,6 +745,8 @@ data class LiveMatchState(
     val nextZoneRadiusMeters: Double = config.initialRadiusMeters,
     val isStormWaveShrinking: Boolean = false,
     val stormNextWaveInSeconds: Int? = null,
+    val extractionState: ExtractionRuntimeState? = null,
+    val grandHuntState: GrandHuntRuntimeState? = null,
     val agents: List<AgentState> = emptyList(),
     val pings: List<PingMarker> = emptyList(),
     val events: List<TacticalEvent> = emptyList(),
@@ -551,7 +766,10 @@ data class LiveMatchState(
     val scoreEarned: Int = 0
 ) {
     val humanAgent: AgentState? get() = agents.firstOrNull { it.isHuman }
-    val activeRunnersCount: Int get() = agents.count { it.role == PlayerRole.RUNNER && !it.captured }
+    val activeRunnersCount: Int get() = agents.count { it.role == PlayerRole.RUNNER && !it.captured && !it.extracted }
+    val extractedRunnersCount: Int get() = agents.count { it.extracted }
+    val activeZoneCenter: GeoPoint get() = extractionState?.activeZoneCenter ?: config.center
+    val isGrandHuntFinalLive: Boolean get() = config.gameMode == GameMode.GRAND_HUNT && (grandHuntState?.isFinalLivePhase == true)
 
     val didHumanWin: Boolean
         get() {
@@ -571,7 +789,8 @@ data class LiveMatchState(
             humanSurvivalSeconds = humanSurvivalSeconds,
             humanCapturesCount = humanCapturesCount,
             humanWasCaptured = humanWasCaptured || (humanAgent?.captured == true),
-            humanWasLastRunnerCaptured = humanWasLastRunnerCaptured
+            humanWasLastRunnerCaptured = humanWasLastRunnerCaptured,
+            humanExtracted = humanAgent?.extracted == true
         )
 
     val playerScoreSummaries: List<AgentPostGameScore>
@@ -583,6 +802,7 @@ data class LiveMatchState(
                     agent = agent,
                     wasCaptured = capturedFlag,
                     wasLastRunnerCaptured = humanWasLastRunnerCaptured,
+                    wasExtracted = agent.extracted,
                     won = didHumanWin,
                     breakdown = breakdown
                 )
@@ -599,7 +819,8 @@ data class LiveMatchState(
                     humanSurvivalSeconds = agent.survivalSeconds,
                     humanCapturesCount = agent.capturesCount,
                     humanWasCaptured = capturedFlag,
-                    humanWasLastRunnerCaptured = isLastCaptured
+                    humanWasLastRunnerCaptured = isLastCaptured,
+                    humanExtracted = agent.extracted
                 )
                 val agentWon = when (outcome) {
                     MatchOutcome.HUNTERS_WIN -> agent.role == PlayerRole.HUNTER && !isLastCaptured
@@ -610,6 +831,7 @@ data class LiveMatchState(
                     agent = agent,
                     wasCaptured = capturedFlag,
                     wasLastRunnerCaptured = isLastCaptured,
+                    wasExtracted = agent.extracted,
                     won = agentWon,
                     breakdown = breakdown
                 )
@@ -628,9 +850,10 @@ object MapVisibilityPolicy {
 
     fun isAgentVisibleToViewer(
         viewer: AgentState?,
-        target: AgentState
+        target: AgentState,
+        isGrandHuntFinalLive: Boolean = false
     ): Boolean {
-        if (target.isHuman || target.captured) return false
+        if (target.isHuman || target.captured || target.extracted) return false
         val viewerRole = viewer?.role ?: return false
         return when (viewerRole) {
             PlayerRole.RUNNER -> {
@@ -638,12 +861,12 @@ object MapVisibilityPolicy {
                 target.role == PlayerRole.RUNNER
             }
             PlayerRole.HUNTER -> {
-                // Les chasseurs voient leurs alliés chasseurs et les fuyards hors zone révélés
-                // (les autres fuyards apparaissent uniquement via les pings périodiques, sans détection de proximité).
+                // Les chasseurs voient leurs alliés chasseurs, les fuyards hors zone révélés,
+                // et les fuyards en LIVE pendant les 5 dernières minutes de Traque grande échelle.
                 if (target.role == PlayerRole.HUNTER) {
                     true
                 } else {
-                    target.outOfZone
+                    target.outOfZone || isGrandHuntFinalLive
                 }
             }
         }

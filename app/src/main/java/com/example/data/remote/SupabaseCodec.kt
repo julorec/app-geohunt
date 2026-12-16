@@ -3,9 +3,14 @@ package com.example.data.remote
 import com.example.data.local.LeaderboardEntryEntity
 import com.example.data.local.MatchHistoryEntity
 import com.example.domain.AgentState
+import com.example.domain.ExtractionPenaltyMode
+import com.example.domain.ExtractionPlacementMode
+import com.example.domain.ExtractionSolver
+import com.example.domain.GameMode
 import com.example.domain.GeoPoint
 import com.example.domain.LobbyPlayer
 import com.example.domain.MatchConfig
+import com.example.domain.MatchLimits
 import com.example.domain.PlayBoundaryMode
 import com.example.domain.PlayerRole
 import com.example.domain.StormShrinkMode
@@ -107,11 +112,39 @@ object SupabaseCodec {
         }
     }
 
+    fun encodeModeOptions(config: MatchConfig): JSONObject {
+        val extZones = JSONArray().apply {
+            config.extractionZones.take(MatchLimits.MAX_EXTRACTION_PHASES).forEach { pt ->
+                put(JSONObject().apply {
+                    put("lat", pt.latitude)
+                    put("lon", pt.longitude)
+                })
+            }
+        }
+        return JSONObject().apply {
+            put("extraction_phase_count", config.extractionPhaseCount)
+            put("extraction_zone_radius_meters", config.extractionZoneRadiusMeters)
+            put("extraction_pings_per_phase", config.extractionPingsPerPhase)
+            put("extraction_transition_seconds", config.extractionTransitionSeconds)
+            put("extraction_hold_seconds", config.extractionHoldSeconds)
+            put("extraction_penalty_mode", config.extractionPenaltyMode.name)
+            put("extraction_placement_mode", config.extractionPlacementMode.name)
+            put("extraction_inter_zone_distance_meters", config.extractionInterZoneDistanceMeters)
+            put("extraction_zones_osm_verified", config.extractionZonesOsmVerified)
+            put("extraction_zones", extZones)
+            put("grand_hunt_initial_blur_meters", config.grandHuntInitialBlurMeters)
+            put("grand_hunt_start_ping_seconds", config.grandHuntStartPingSeconds)
+            put("grand_hunt_end_ping_seconds", config.grandHuntEndPingSeconds)
+            put("grand_hunt_final_live_seconds", config.grandHuntFinalLiveSeconds)
+        }
+    }
+
     fun encodeMatchUpsert(
         hostPlayerId: String,
         config: MatchConfig,
         status: String = "LOBBY",
-        includeStormDetails: Boolean = true
+        includeStormDetails: Boolean = true,
+        includeExtendedModes: Boolean = true
     ): JSONObject {
         val polyArray = encodeBoundaryPolygon(config.boundaryPolygon)
         return JSONObject().apply {
@@ -136,13 +169,19 @@ object SupabaseCodec {
                 put("storm_shrink_percent", config.stormShrinkPercentPerWave)
                 put("storm_min_radius_meters", config.stormMinRadiusMeters)
             }
+            if (includeExtendedModes) {
+                put("game_mode", config.gameMode.name)
+                put("mode_seed", config.modeSeed)
+                put("mode_options", encodeModeOptions(config))
+            }
         }
     }
 
     fun encodeUpsertHostMatchRpc(
         hostPlayerId: String,
         config: MatchConfig,
-        hostAvatarData: String? = null
+        hostAvatarData: String? = null,
+        includeExtendedModes: Boolean = true
     ): JSONObject {
         return JSONObject().apply {
             put("p_host_player_id", hostPlayerId)
@@ -165,6 +204,11 @@ object SupabaseCodec {
             put("p_storm_shrink_percent", config.stormShrinkPercentPerWave)
             put("p_storm_min_radius_meters", config.stormMinRadiusMeters)
             put("p_captured_becomes_hunter", config.capturedBecomesHunter)
+            if (includeExtendedModes) {
+                put("p_game_mode", config.gameMode.name)
+                put("p_mode_seed", config.modeSeed)
+                put("p_mode_options", encodeModeOptions(config))
+            }
         }
     }
 
@@ -242,6 +286,7 @@ object SupabaseCodec {
                 isReady = obj.optBoolean("is_ready", false),
                 secretCode = obj.optString("secret_code", ""),
                 captured = obj.optBoolean("captured", false),
+                extracted = obj.optBoolean("extracted", false),
                 outOfZone = obj.optBoolean("out_of_zone", false),
                 lat = lat,
                 lon = lon,
@@ -292,8 +337,36 @@ object SupabaseCodec {
         }
         val myRole = players.firstOrNull { it.playerId == localPlayerId }?.role ?: PlayerRole.RUNNER
         val guestRole = players.firstOrNull { !it.isHost && it.playerId != hostPlayerId }?.role ?: PlayerRole.RUNNER
+        val explicitMode = GameMode.entries.firstOrNull {
+            it.name == row.optString("game_mode", "")
+        }
+        val shrinkingFlag = row.optBoolean("shrinking_zone_enabled", false)
+        val convertFlag = row.optBoolean("captured_becomes_hunter", false)
+        val resolvedMode = explicitMode ?: when {
+            shrinkingFlag -> GameMode.STORM
+            convertFlag -> GameMode.ZOMBIE
+            else -> GameMode.CLASSIC
+        }
+        val modeSeed = row.optInt("mode_seed", row.optString("session_code", "433454").hashCode())
+        val opts = row.optJSONObject("mode_options") ?: JSONObject()
+
+        val maxRadius = if (resolvedMode == GameMode.GRAND_HUNT) {
+            MatchLimits.MAX_GRAND_HUNT_ZONE_RADIUS_METERS
+        } else {
+            MatchLimits.MAX_ZONE_RADIUS_METERS
+        }
+        val minDuration = if (resolvedMode == GameMode.GRAND_HUNT) {
+            MatchLimits.MIN_GRAND_HUNT_DURATION_SECONDS
+        } else {
+            MatchLimits.MIN_DURATION_SECONDS
+        }
+        val maxDuration = if (resolvedMode == GameMode.GRAND_HUNT) {
+            MatchLimits.MAX_GRAND_HUNT_DURATION_SECONDS
+        } else {
+            MatchLimits.MAX_DURATION_SECONDS
+        }
         val initialRadius = row.optDouble("initial_radius_meters", 500.0)
-            .takeIf { it.isFinite() }?.coerceIn(50.0, 20_000.0) ?: 500.0
+            .takeIf { it.isFinite() }?.coerceIn(50.0, maxRadius) ?: 500.0
         val stormMode = StormShrinkMode.entries.firstOrNull {
             it.name == row.optString("storm_shrink_mode", StormShrinkMode.WAVES.name)
         } ?: StormShrinkMode.WAVES
@@ -307,6 +380,48 @@ object SupabaseCodec {
         val centerLon = row.optDouble("center_lon", 2.3522)
             .takeIf { it.isFinite() && it in -180.0..180.0 } ?: 2.3522
 
+        val extZonesArr = opts.optJSONArray("extraction_zones") ?: JSONArray()
+        val extZones = mutableListOf<GeoPoint>()
+        for (i in 0 until extZonesArr.length()) {
+            val pt = extZonesArr.optJSONObject(i) ?: continue
+            val zLat = pt.optDouble("lat", Double.NaN)
+            val zLon = pt.optDouble("lon", Double.NaN)
+            if (zLat.isFinite() && zLon.isFinite() && zLat in -90.0..90.0 && zLon in -180.0..180.0) {
+                extZones += GeoPoint(zLat, zLon)
+            }
+        }
+        val extPhases = opts.optInt("extraction_phase_count", 3)
+            .coerceIn(MatchLimits.MIN_EXTRACTION_PHASES, MatchLimits.MAX_EXTRACTION_PHASES)
+        val extRadius = opts.optDouble("extraction_zone_radius_meters", 120.0)
+            .takeIf { it.isFinite() }
+            ?.coerceIn(MatchLimits.MIN_EXTRACTION_ZONE_RADIUS_METERS, MatchLimits.MAX_EXTRACTION_ZONE_RADIUS_METERS) ?: 120.0
+        val extPingsPerPhase = opts.optInt("extraction_pings_per_phase", ExtractionSolver.DEFAULT_PINGS_PER_PHASE)
+            .coerceIn(1, 6)
+        val extTransition = opts.optInt("extraction_transition_seconds", 120)
+            .coerceIn(MatchLimits.MIN_EXTRACTION_TRANSITION_SECONDS, MatchLimits.MAX_EXTRACTION_TRANSITION_SECONDS)
+        val extHold = opts.optInt("extraction_hold_seconds", 30)
+            .coerceIn(MatchLimits.MIN_EXTRACTION_HOLD_SECONDS, MatchLimits.MAX_EXTRACTION_HOLD_SECONDS)
+        val extPenalty = ExtractionPenaltyMode.entries.firstOrNull {
+            it.name == opts.optString("extraction_penalty_mode", ExtractionPenaltyMode.ELIMINATE.name)
+        } ?: ExtractionPenaltyMode.ELIMINATE
+        val extPlacement = ExtractionPlacementMode.entries.firstOrNull {
+            it.name == opts.optString("extraction_placement_mode", ExtractionPlacementMode.RANDOMIZED.name)
+        } ?: ExtractionPlacementMode.RANDOMIZED
+        val extInterDist = opts.optDouble("extraction_inter_zone_distance_meters", 500.0)
+            .takeIf { it.isFinite() }
+            ?.coerceIn(MatchLimits.MIN_EXTRACTION_INTER_ZONE_METERS, MatchLimits.MAX_EXTRACTION_INTER_ZONE_METERS) ?: 500.0
+        val extOsmVerified = opts.optBoolean("extraction_zones_osm_verified", false)
+
+        val ghBlur = opts.optDouble("grand_hunt_initial_blur_meters", 1_000.0)
+            .takeIf { it.isFinite() }
+            ?.coerceIn(MatchLimits.MIN_GRAND_HUNT_BLUR_METERS, MatchLimits.MAX_GRAND_HUNT_BLUR_METERS) ?: 1_000.0
+        val ghStartPing = opts.optInt("grand_hunt_start_ping_seconds", 600)
+            .coerceIn(MatchLimits.MIN_GRAND_HUNT_START_PING_SECONDS, MatchLimits.MAX_GRAND_HUNT_START_PING_SECONDS)
+        val ghEndPing = opts.optInt("grand_hunt_end_ping_seconds", 45)
+            .coerceIn(MatchLimits.MIN_GRAND_HUNT_END_PING_SECONDS, MatchLimits.MAX_GRAND_HUNT_END_PING_SECONDS)
+        val ghFinalLive = opts.optInt("grand_hunt_final_live_seconds", MatchLimits.DEFAULT_GRAND_HUNT_FINAL_LIVE_SECONDS)
+            .coerceIn(60, 600)
+
         return MatchConfig(
             sessionCode = row.optString("session_code", "433454"),
             arenaName = row.optString("arena_name", "Salon en ligne"),
@@ -317,18 +432,39 @@ object SupabaseCodec {
             playerRole = myRole,
             playerCallsign = localCallsign,
             lobbyPlayers = roster,
-            durationSeconds = row.optInt("duration_seconds", 600).coerceIn(60, 7200),
+            durationSeconds = row.optInt("duration_seconds", if (resolvedMode == GameMode.GRAND_HUNT) 7200 else 600)
+                .coerceIn(minDuration, maxDuration),
             headStartSeconds = row.optInt("head_start_seconds", 20).coerceIn(0, 900),
             pingIntervalSeconds = row.optInt("ping_interval_seconds", 30).coerceIn(10, 900),
-            boundaryMode = mode,
+            boundaryMode = if (resolvedMode == GameMode.STORM || resolvedMode == GameMode.EXTRACTION) PlayBoundaryMode.CIRCLE else mode,
             initialRadiusMeters = initialRadius,
             boundaryPolygon = poly,
-            shrinkingZoneEnabled = row.optBoolean("shrinking_zone_enabled", false),
+            shrinkingZoneEnabled = resolvedMode == GameMode.STORM,
             stormShrinkMode = stormMode,
             stormWaveIntervalSeconds = stormWaveInterval,
             stormShrinkPercentPerWave = stormShrinkPercent,
             stormMinRadiusMeters = stormMinRadius,
-            capturedBecomesHunter = row.optBoolean("captured_becomes_hunter", false),
+            capturedBecomesHunter = when (resolvedMode) {
+                GameMode.ZOMBIE -> true
+                GameMode.EXTRACTION -> extPenalty == ExtractionPenaltyMode.CONVERT_TO_HUNTER
+                else -> false
+            },
+            explicitGameMode = resolvedMode,
+            modeSeed = modeSeed,
+            extractionPhaseCount = extPhases,
+            extractionZoneRadiusMeters = extRadius,
+            extractionPingsPerPhase = extPingsPerPhase,
+            extractionTransitionSeconds = extTransition,
+            extractionHoldSeconds = extHold,
+            extractionPenaltyMode = extPenalty,
+            extractionPlacementMode = extPlacement,
+            extractionInterZoneDistanceMeters = extInterDist,
+            extractionZones = extZones,
+            extractionZonesOsmVerified = extOsmVerified,
+            grandHuntInitialBlurMeters = ghBlur,
+            grandHuntStartPingSeconds = ghStartPing,
+            grandHuntEndPingSeconds = ghEndPing,
+            grandHuntFinalLiveSeconds = ghFinalLive,
             hunterCount = roster.count { it.role == PlayerRole.HUNTER },
             runnerCount = roster.count { it.role == PlayerRole.RUNNER }
         )
@@ -399,11 +535,13 @@ object SupabaseCodec {
         val rawPlayers = decodeRemoteMatchPlayers(playersArr.toString())
         val isLobby = status == "LOBBY"
         val isFinished = status == "FINISHED" || status == "ABORTED"
+        val isGrandHuntFinalLive = obj.optBoolean("is_grand_hunt_final_live", false)
         val safePlayers = filterVisiblePlayersForViewer(
             viewerPlayerId = viewerPlayerId,
             players = rawPlayers,
             isLobby = isLobby,
-            isFinished = isFinished
+            isFinished = isFinished,
+            allowLiveRunnersForHunters = isGrandHuntFinalLive
         )
         val config = decodeMatchConfigFromRow(
             row = matchRow,
@@ -418,6 +556,7 @@ object SupabaseCodec {
             outcome = outcome,
             serverElapsedSec = serverElapsedSec,
             lastCapturedPlayerId = lastCapturedPlayerId,
+            isGrandHuntFinalLive = isGrandHuntFinalLive,
             config = config,
             players = safePlayers
         )
@@ -437,6 +576,7 @@ object SupabaseCodec {
         val status = obj.optString("status", matchRow?.optString("status", "HUNTING") ?: "HUNTING")
         val outcome = if (obj.isNull("outcome")) null else obj.optString("outcome", "").ifBlank { null }
         val serverElapsedSec = obj.optInt("server_elapsed_sec", 0).coerceAtLeast(0)
+        val isGrandHuntFinalLive = obj.optBoolean("is_grand_hunt_final_live", false)
         val lastCapturedPlayerId = when {
             !obj.isNull("last_captured_player_id") ->
                 obj.optString("last_captured_player_id", "").ifBlank { null }
@@ -452,7 +592,8 @@ object SupabaseCodec {
             viewerPlayerId = viewerPlayerId,
             players = rawPlayers,
             isLobby = isLobby,
-            isFinished = isFinished
+            isFinished = isFinished,
+            allowLiveRunnersForHunters = isGrandHuntFinalLive
         )
         val fullLobbySnap = if (isLobby && matchRow != null) {
             val config = decodeMatchConfigFromRow(
@@ -468,6 +609,7 @@ object SupabaseCodec {
                 outcome = outcome,
                 serverElapsedSec = serverElapsedSec,
                 lastCapturedPlayerId = lastCapturedPlayerId,
+                isGrandHuntFinalLive = isGrandHuntFinalLive,
                 config = config,
                 players = safePlayers
             )
@@ -480,6 +622,7 @@ object SupabaseCodec {
             outcome = outcome,
             serverElapsedSec = serverElapsedSec,
             lastCapturedPlayerId = lastCapturedPlayerId,
+            isGrandHuntFinalLive = isGrandHuntFinalLive,
             players = safePlayers,
             fullLobbySnapshot = fullLobbySnap
         )
@@ -490,13 +633,15 @@ object SupabaseCodec {
      * - In LOBBY or FINISHED/ABORTED, all participants see the full roster (without coordinates, bearing, accuracy, or secret codes).
      * - During an active match:
      *   - Runners NEVER receive hunter coordinates or other runners' secret codes.
-     *   - Hunters NEVER receive runner secret codes, and only see live runner coordinates/bearing/accuracy when out_of_zone = true.
+     *   - Hunters NEVER receive runner secret codes, and only see live runner coordinates/bearing/accuracy
+     *     when out_of_zone = true OR during the final 5-minute LIVE window of GRAND_HUNT.
      */
     fun filterVisiblePlayersForViewer(
         viewerPlayerId: String,
         players: List<RemoteMatchPlayer>,
         isLobby: Boolean = false,
-        isFinished: Boolean = false
+        isFinished: Boolean = false,
+        allowLiveRunnersForHunters: Boolean = false
     ): List<RemoteMatchPlayer> {
         if (isLobby || isFinished) {
             return players.map { target ->
@@ -519,7 +664,7 @@ object SupabaseCodec {
         }
         val viewer = players.firstOrNull { it.playerId == viewerPlayerId } ?: return emptyList()
         return players.mapNotNull { target ->
-            val sanitizedTarget = if (target.role == PlayerRole.HUNTER || target.captured) {
+            val sanitizedTarget = if (target.role == PlayerRole.HUNTER || target.captured || target.extracted) {
                 target.copy(outOfZone = false)
             } else {
                 target
@@ -537,7 +682,8 @@ object SupabaseCodec {
                     if (sanitizedTarget.role == PlayerRole.HUNTER) {
                         sanitizedTarget.copy(secretCode = "", outOfZone = false)
                     } else {
-                        val exposeLive = !sanitizedTarget.captured && sanitizedTarget.outOfZone
+                        val exposeLive = !sanitizedTarget.captured && !sanitizedTarget.extracted &&
+                            (sanitizedTarget.outOfZone || allowLiveRunnersForHunters)
                         sanitizedTarget.copy(
                             secretCode = "",
                             lat = if (exposeLive) sanitizedTarget.lat else 0.0,

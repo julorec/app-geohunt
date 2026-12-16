@@ -194,6 +194,8 @@ fun ManhuntApp(
     val liveMatch by viewModel.liveMatch.collectAsStateWithLifecycle()
     val serverSyncState by viewModel.serverSyncState.collectAsStateWithLifecycle()
     val lobbySyncMessage by viewModel.lobbySyncMessage.collectAsStateWithLifecycle()
+    val isGeneratingExtractionZones by viewModel.isGeneratingExtractionZones.collectAsStateWithLifecycle()
+    val extractionZoneGenStatus by viewModel.extractionZoneGenStatus.collectAsStateWithLifecycle()
     val authState by viewModel.authState.collectAsStateWithLifecycle()
     val authBusy by viewModel.authBusy.collectAsStateWithLifecycle()
     val authError by viewModel.authError.collectAsStateWithLifecycle()
@@ -500,6 +502,8 @@ fun ManhuntApp(
                                 osmTilesEnabled = preferences.osmTilesEnabled,
                                 syncStatusMessage = lobbySyncMessage,
                                 isServerConnected = serverSyncState == com.example.data.remote.ServerSyncState.CONNECTED,
+                                isGeneratingExtractionZones = isGeneratingExtractionZones,
+                                extractionZoneGenStatus = extractionZoneGenStatus,
                                 onBack = {
                                     viewModel.leaveSalon()
                                     navController.popBackStack()
@@ -516,6 +520,20 @@ fun ManhuntApp(
                                 onStormWaveIntervalChange = viewModel::updateLobbyStormWaveInterval,
                                 onStormShrinkPercentChange = viewModel::updateLobbyStormShrinkPercent,
                                 onStormMinRadiusChange = viewModel::updateLobbyStormMinRadius,
+                                onExtractionPhaseCountChange = viewModel::updateExtractionPhaseCount,
+                                onExtractionZoneRadiusChange = viewModel::updateExtractionZoneRadius,
+                                onExtractionTransitionChange = viewModel::updateExtractionTransitionSeconds,
+                                onExtractionHoldChange = viewModel::updateExtractionHoldSeconds,
+                                onExtractionPenaltyModeChange = viewModel::updateExtractionPenaltyMode,
+                                onExtractionPlacementModeChange = viewModel::updateExtractionPlacementMode,
+                                onExtractionInterZoneDistanceChange = viewModel::updateExtractionInterZoneDistance,
+                                onAddManualExtractionZone = viewModel::addManualExtractionZone,
+                                onUndoManualExtractionZone = viewModel::undoManualExtractionZone,
+                                onClearManualExtractionZones = viewModel::clearManualExtractionZones,
+                                onGenerateRandomizedExtractionZones = viewModel::generateRandomizedExtractionZones,
+                                onGrandHuntInitialBlurChange = viewModel::updateGrandHuntInitialBlur,
+                                onGrandHuntStartPingChange = viewModel::updateGrandHuntStartPing,
+                                onGrandHuntEndPingChange = viewModel::updateGrandHuntEndPing,
                                 onBoundaryModeChange = viewModel::updateLobbyBoundaryMode,
                                 onBoundaryCenterChange = viewModel::updateLobbyBoundaryCenter,
                                 onRadiusChange = viewModel::updateLobbyRadius,
