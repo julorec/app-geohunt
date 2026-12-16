@@ -1065,6 +1065,207 @@ class SupabaseService(
         return execute(req).map { }
     }
 
+    // ==================== ADMIN CONSOLE RPCs ====================
+
+    private fun extractFriendlyAdminError(err: Throwable?): String {
+        val raw = err?.message.orEmpty()
+        if (raw.contains("PGRST202", ignoreCase = true) || raw.contains("HTTP 404", ignoreCase = true)) {
+            return "Fonctions admin absentes : exécutez supabase/schema.sql dans Supabase SQL Editor."
+        }
+        val jsonStart = raw.indexOf('{')
+        if (jsonStart >= 0) {
+            val extracted = runCatching {
+                val obj = JSONObject(raw.substring(jsonStart))
+                obj.optString("message", "").ifBlank { obj.optString("error_description", "") }
+            }.getOrNull()
+            if (!extracted.isNullOrBlank()) return extracted
+        }
+        return raw.ifBlank { "Erreur serveur lors de l'opération administrateur." }
+    }
+
+    private fun <T> Result<T>.mapAdminError(): Result<T> {
+        return fold(
+            onSuccess = { Result.success(it) },
+            onFailure = { Result.failure(IllegalStateException(extractFriendlyAdminError(it))) }
+        )
+    }
+
+    suspend fun adminCheckStatus(): Result<Boolean> {
+        val req = baseRequestBuilder("${credentials.restBaseUrl}/rpc/admin_check_status")
+            .post("{}".toRequestBody(jsonMediaType))
+            .build()
+        return execute(req).map { body ->
+            body.trim().equals("true", ignoreCase = true)
+        }
+    }
+
+    suspend fun adminGetOverview(): Result<AdminOverview> {
+        val req = baseRequestBuilder("${credentials.restBaseUrl}/rpc/admin_get_overview")
+            .post("{}".toRequestBody(jsonMediaType))
+            .build()
+        return execute(req)
+            .mapCatching { SupabaseCodec.decodeAdminOverview(it, credentials.url) }
+            .mapAdminError()
+    }
+
+    suspend fun adminListUsers(search: String = "", limit: Int = 150): Result<List<AdminUserRecord>> {
+        val payload = JSONObject().apply {
+            put("p_search", search.trim())
+            put("p_limit", limit.coerceIn(1, 300))
+        }.toString()
+        val req = baseRequestBuilder("${credentials.restBaseUrl}/rpc/admin_list_users")
+            .post(payload.toRequestBody(jsonMediaType))
+            .build()
+        return execute(req)
+            .mapCatching { SupabaseCodec.decodeAdminUsers(it) }
+            .mapAdminError()
+    }
+
+    suspend fun adminCreateUser(
+        email: String,
+        password: String,
+        callsign: String,
+        autoConfirm: Boolean = true
+    ): Result<String> {
+        val payload = JSONObject().apply {
+            put("p_email", email.trim().lowercase())
+            put("p_password", password)
+            put("p_callsign", callsign.trim())
+            put("p_auto_confirm", autoConfirm)
+        }.toString()
+        val req = baseRequestBuilder("${credentials.restBaseUrl}/rpc/admin_create_user")
+            .post(payload.toRequestBody(jsonMediaType))
+            .build()
+        return execute(req)
+            .mapCatching { body ->
+                JSONObject(body).optString("id", "")
+            }
+            .mapAdminError()
+    }
+
+    suspend fun adminUpdateUser(
+        targetUserId: String,
+        callsign: String,
+        totalPoints: Int,
+        matchesPlayed: Int,
+        wins: Int,
+        totalCaptures: Int,
+        totalEscapes: Int,
+        newPassword: String? = null,
+        isAdmin: Boolean? = null
+    ): Result<Unit> {
+        val payload = JSONObject().apply {
+            put("p_target_user_id", targetUserId)
+            put("p_callsign", callsign.trim())
+            put("p_total_points", totalPoints.coerceAtLeast(0))
+            put("p_matches_played", matchesPlayed.coerceAtLeast(0))
+            put("p_wins", wins.coerceAtLeast(0))
+            put("p_total_captures", totalCaptures.coerceAtLeast(0))
+            put("p_total_escapes", totalEscapes.coerceAtLeast(0))
+            if (!newPassword.isNullOrBlank()) {
+                put("p_new_password", newPassword)
+            } else {
+                put("p_new_password", JSONObject.NULL)
+            }
+            if (isAdmin != null) {
+                put("p_is_admin", isAdmin)
+            } else {
+                put("p_is_admin", JSONObject.NULL)
+            }
+        }.toString()
+        val req = baseRequestBuilder("${credentials.restBaseUrl}/rpc/admin_update_user")
+            .post(payload.toRequestBody(jsonMediaType))
+            .build()
+        return execute(req).map { }.mapAdminError()
+    }
+
+    suspend fun adminDeleteUser(targetUserId: String): Result<Unit> {
+        val payload = JSONObject().apply {
+            put("p_target_user_id", targetUserId)
+        }.toString()
+        val req = baseRequestBuilder("${credentials.restBaseUrl}/rpc/admin_delete_user")
+            .post(payload.toRequestBody(jsonMediaType))
+            .build()
+        return execute(req).map { }.mapAdminError()
+    }
+
+    suspend fun adminListMatches(limit: Int = 50): Result<List<AdminMatchRecord>> {
+        val payload = JSONObject().apply {
+            put("p_limit", limit.coerceIn(1, 150))
+        }.toString()
+        val req = baseRequestBuilder("${credentials.restBaseUrl}/rpc/admin_list_matches")
+            .post(payload.toRequestBody(jsonMediaType))
+            .build()
+        return execute(req)
+            .mapCatching { SupabaseCodec.decodeAdminMatches(it) }
+            .mapAdminError()
+    }
+
+    suspend fun adminCloseMatch(matchId: String, deleteRow: Boolean = false): Result<Unit> {
+        val payload = JSONObject().apply {
+            put("p_match_id", matchId)
+            put("p_delete_row", deleteRow)
+        }.toString()
+        val req = baseRequestBuilder("${credentials.restBaseUrl}/rpc/admin_close_match")
+            .post(payload.toRequestBody(jsonMediaType))
+            .build()
+        return execute(req).map { }.mapAdminError()
+    }
+
+    suspend fun adminKickMatchPlayer(matchId: String, playerId: String): Result<Unit> {
+        val payload = JSONObject().apply {
+            put("p_match_id", matchId)
+            put("p_player_id", playerId)
+        }.toString()
+        val req = baseRequestBuilder("${credentials.restBaseUrl}/rpc/admin_kick_match_player")
+            .post(payload.toRequestBody(jsonMediaType))
+            .build()
+        return execute(req).map { }.mapAdminError()
+    }
+
+    suspend fun adminCleanupDatabase(
+        deleteStaleMatches: Boolean = true,
+        deleteOrphanGuests: Boolean = false
+    ): Result<AdminCleanupSummary> {
+        val payload = JSONObject().apply {
+            put("p_delete_stale_matches", deleteStaleMatches)
+            put("p_delete_orphan_guests", deleteOrphanGuests)
+        }.toString()
+        val req = baseRequestBuilder("${credentials.restBaseUrl}/rpc/admin_cleanup_database")
+            .post(payload.toRequestBody(jsonMediaType))
+            .build()
+        return execute(req)
+            .mapCatching { SupabaseCodec.decodeAdminCleanupSummary(it) }
+            .mapAdminError()
+    }
+
+    suspend fun adminUpdateAppRelease(
+        latestVersionCode: Int,
+        minSupportedVersionCode: Int,
+        latestVersionName: String,
+        releaseNotes: String,
+        downloadUrl: String?
+    ): Result<AppReleaseInfo?> {
+        val payload = JSONObject().apply {
+            put("p_latest_version_code", latestVersionCode.coerceAtLeast(0))
+            put("p_min_supported_version_code", minSupportedVersionCode.coerceAtLeast(-1))
+            put("p_latest_version_name", latestVersionName.trim())
+            put("p_release_notes", releaseNotes.trim())
+            val cleanUrl = downloadUrl?.trim().orEmpty()
+            if (cleanUrl.isNotEmpty()) {
+                put("p_download_url", cleanUrl)
+            } else {
+                put("p_download_url", JSONObject.NULL)
+            }
+        }.toString()
+        val req = baseRequestBuilder("${credentials.restBaseUrl}/rpc/admin_update_app_release")
+            .post(payload.toRequestBody(jsonMediaType))
+            .build()
+        return execute(req)
+            .mapCatching { SupabaseCodec.decodeAppReleaseInfo(it, credentials.url) }
+            .mapAdminError()
+    }
+
     fun openRealtimeSession(
         scope: CoroutineScope,
         sessionCode: String,

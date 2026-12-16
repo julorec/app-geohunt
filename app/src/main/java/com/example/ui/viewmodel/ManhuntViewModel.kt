@@ -19,6 +19,10 @@ import com.example.data.local.ManhuntRepository
 import com.example.data.local.MatchHistoryEntity
 import com.example.data.local.PlayerPreferences
 import com.example.data.local.PreferencesRepository
+import com.example.data.remote.AdminCleanupSummary
+import com.example.data.remote.AdminMatchRecord
+import com.example.data.remote.AdminOverview
+import com.example.data.remote.AdminUserRecord
 import com.example.data.remote.AppReleaseInfo
 import com.example.data.remote.AppUpdateStatus
 import com.example.data.remote.OverpassZoneGenerator
@@ -203,6 +207,27 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     private val _updateBannerDismissed = MutableStateFlow(false)
     val updateBannerDismissed: StateFlow<Boolean> = _updateBannerDismissed.asStateFlow()
 
+    private val _isAdmin = MutableStateFlow(false)
+    val isAdmin: StateFlow<Boolean> = _isAdmin.asStateFlow()
+
+    private val _adminOverview = MutableStateFlow<AdminOverview?>(null)
+    val adminOverview: StateFlow<AdminOverview?> = _adminOverview.asStateFlow()
+
+    private val _adminUsers = MutableStateFlow<List<AdminUserRecord>>(emptyList())
+    val adminUsers: StateFlow<List<AdminUserRecord>> = _adminUsers.asStateFlow()
+
+    private val _adminMatches = MutableStateFlow<List<AdminMatchRecord>>(emptyList())
+    val adminMatches: StateFlow<List<AdminMatchRecord>> = _adminMatches.asStateFlow()
+
+    private val _adminBusy = MutableStateFlow(false)
+    val adminBusy: StateFlow<Boolean> = _adminBusy.asStateFlow()
+
+    private val _adminError = MutableStateFlow<String?>(null)
+    val adminError: StateFlow<String?> = _adminError.asStateFlow()
+
+    private val _adminInfoMessage = MutableStateFlow<String?>(null)
+    val adminInfoMessage: StateFlow<String?> = _adminInfoMessage.asStateFlow()
+
     private val _hasLocationPermission = MutableStateFlow(locationTracker.hasLocationPermission())
     val hasLocationPermission: StateFlow<Boolean> = _hasLocationPermission.asStateFlow()
 
@@ -325,6 +350,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
             avatarData = prefs.avatarData,
             isDefaultCallsign = !isCustomized
         )
+        refreshAdminStatusInternal()
     }
 
     fun clearAuthFeedback() {
@@ -736,6 +762,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                 _authError.value = null
                 _authInfoMessage.value = null
                 _pendingConfirmationEmail.value = null
+                clearAdminSessionState()
                 _authState.value = AuthState.Unauthenticated
             } finally {
                 _authBusy.value = false
@@ -783,6 +810,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                     currentAuthSession = null
                     myPlayerId = ""
                     _liveMatch.value = null
+                    clearAdminSessionState()
                     _authState.value = AuthState.Unauthenticated
                     _authInfoMessage.value = "Votre compte a été supprimé."
                 }.onFailure { err ->
@@ -878,6 +906,293 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                 isDefaultCallsign = !prefs.isCallsignCustomized
             )
             checkForAppUpdateInternal()
+            refreshAdminStatusInternal()
+        }
+    }
+
+    // ==================== CONSOLE ADMIN (SÉCURISÉE SERVEUR) ====================
+
+    private fun clearAdminSessionState() {
+        _isAdmin.value = false
+        _adminOverview.value = null
+        _adminUsers.value = emptyList()
+        _adminMatches.value = emptyList()
+        _adminError.value = null
+        _adminInfoMessage.value = null
+    }
+
+    fun clearAdminFeedback() {
+        _adminError.value = null
+        _adminInfoMessage.value = null
+    }
+
+    private suspend fun refreshAdminStatusInternal() {
+        if (!supabaseService.isConfigured || currentAuthSession == null) {
+            _isAdmin.value = false
+            return
+        }
+        val checked = supabaseService.adminCheckStatus().getOrDefault(false)
+        _isAdmin.value = checked
+        if (!checked) {
+            _adminOverview.value = null
+            _adminUsers.value = emptyList()
+            _adminMatches.value = emptyList()
+        }
+    }
+
+    fun refreshAdminDashboard(searchQuery: String = "") {
+        if (!_isAdmin.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _adminBusy.value = true
+            _adminError.value = null
+            try {
+                val overviewRes = supabaseService.adminGetOverview()
+                overviewRes.onSuccess { _adminOverview.value = it }
+                    .onFailure { _adminError.value = it.message }
+
+                val usersRes = supabaseService.adminListUsers(search = searchQuery)
+                usersRes.onSuccess { _adminUsers.value = it }
+                    .onFailure { if (_adminError.value == null) _adminError.value = it.message }
+
+                val matchesRes = supabaseService.adminListMatches()
+                matchesRes.onSuccess { _adminMatches.value = it }
+                    .onFailure { if (_adminError.value == null) _adminError.value = it.message }
+            } finally {
+                _adminBusy.value = false
+            }
+        }
+    }
+
+    fun adminSearchUsers(searchQuery: String) {
+        if (!_isAdmin.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _adminBusy.value = true
+            _adminError.value = null
+            try {
+                supabaseService.adminListUsers(search = searchQuery)
+                    .onSuccess { _adminUsers.value = it }
+                    .onFailure { _adminError.value = it.message }
+            } finally {
+                _adminBusy.value = false
+            }
+        }
+    }
+
+    fun adminCreateUser(
+        email: String,
+        password: String,
+        callsign: String,
+        autoConfirm: Boolean = true,
+        currentSearchQuery: String = "",
+        onSuccess: () -> Unit = {}
+    ) {
+        if (!_isAdmin.value || _adminBusy.value) return
+        if (!AuthValidator.isValidEmail(email)) {
+            _adminError.value = "Adresse email invalide."
+            return
+        }
+        val pwdErr = AuthValidator.passwordValidationErrorFr(password)
+        if (pwdErr != null) {
+            _adminError.value = pwdErr
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _adminBusy.value = true
+            _adminError.value = null
+            _adminInfoMessage.value = null
+            try {
+                supabaseService.adminCreateUser(
+                    email = email,
+                    password = password,
+                    callsign = callsign,
+                    autoConfirm = autoConfirm
+                ).onSuccess {
+                    _adminInfoMessage.value = "Compte créé pour ${email.trim().lowercase()}."
+                    supabaseService.adminGetOverview().onSuccess { _adminOverview.value = it }
+                    supabaseService.adminListUsers(search = currentSearchQuery).onSuccess { _adminUsers.value = it }
+                    withContext(Dispatchers.Main) { onSuccess() }
+                }.onFailure {
+                    _adminError.value = it.message ?: "Impossible de créer l'utilisateur."
+                }
+            } finally {
+                _adminBusy.value = false
+            }
+        }
+    }
+
+    fun adminUpdateUser(
+        targetUserId: String,
+        callsign: String,
+        totalPoints: Int,
+        matchesPlayed: Int,
+        wins: Int,
+        totalCaptures: Int,
+        totalEscapes: Int,
+        newPassword: String?,
+        isAdmin: Boolean?,
+        currentSearchQuery: String = "",
+        onSuccess: () -> Unit = {}
+    ) {
+        if (!_isAdmin.value || _adminBusy.value) return
+        val cleanPwd = newPassword?.trim().orEmpty()
+        if (cleanPwd.isNotEmpty() && cleanPwd.length < 8) {
+            _adminError.value = "Le nouveau mot de passe doit contenir au moins 8 caractères."
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _adminBusy.value = true
+            _adminError.value = null
+            _adminInfoMessage.value = null
+            try {
+                supabaseService.adminUpdateUser(
+                    targetUserId = targetUserId,
+                    callsign = callsign,
+                    totalPoints = totalPoints,
+                    matchesPlayed = matchesPlayed,
+                    wins = wins,
+                    totalCaptures = totalCaptures,
+                    totalEscapes = totalEscapes,
+                    newPassword = cleanPwd.ifEmpty { null },
+                    isAdmin = isAdmin
+                ).onSuccess {
+                    _adminInfoMessage.value = "Utilisateur mis à jour."
+                    supabaseService.adminGetOverview().onSuccess { _adminOverview.value = it }
+                    supabaseService.adminListUsers(search = currentSearchQuery).onSuccess { _adminUsers.value = it }
+                    withContext(Dispatchers.Main) { onSuccess() }
+                }.onFailure {
+                    _adminError.value = it.message ?: "Échec de la mise à jour."
+                }
+            } finally {
+                _adminBusy.value = false
+            }
+        }
+    }
+
+    fun adminDeleteUser(targetUserId: String, currentSearchQuery: String = "") {
+        if (!_isAdmin.value || _adminBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _adminBusy.value = true
+            _adminError.value = null
+            _adminInfoMessage.value = null
+            try {
+                supabaseService.adminDeleteUser(targetUserId)
+                    .onSuccess {
+                        _adminInfoMessage.value = "Utilisateur et ses données supprimés définitivement."
+                        supabaseService.adminGetOverview().onSuccess { _adminOverview.value = it }
+                        supabaseService.adminListUsers(search = currentSearchQuery).onSuccess { _adminUsers.value = it }
+                        supabaseService.adminListMatches().onSuccess { _adminMatches.value = it }
+                    }
+                    .onFailure {
+                        _adminError.value = it.message ?: "Impossible de supprimer cet utilisateur."
+                    }
+            } finally {
+                _adminBusy.value = false
+            }
+        }
+    }
+
+    fun adminCloseMatch(matchId: String, deleteRow: Boolean) {
+        if (!_isAdmin.value || _adminBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _adminBusy.value = true
+            _adminError.value = null
+            _adminInfoMessage.value = null
+            try {
+                supabaseService.adminCloseMatch(matchId, deleteRow)
+                    .onSuccess {
+                        _adminInfoMessage.value = if (deleteRow) "Partie supprimée." else "Partie clôturée."
+                        supabaseService.adminGetOverview().onSuccess { _adminOverview.value = it }
+                        supabaseService.adminListMatches().onSuccess { _adminMatches.value = it }
+                    }
+                    .onFailure { _adminError.value = it.message ?: "Impossible de modifier cette partie." }
+            } finally {
+                _adminBusy.value = false
+            }
+        }
+    }
+
+    fun adminKickMatchPlayer(matchId: String, playerId: String) {
+        if (!_isAdmin.value || _adminBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _adminBusy.value = true
+            _adminError.value = null
+            _adminInfoMessage.value = null
+            try {
+                supabaseService.adminKickMatchPlayer(matchId, playerId)
+                    .onSuccess {
+                        _adminInfoMessage.value = "Joueur retiré de la partie."
+                        supabaseService.adminListMatches().onSuccess { _adminMatches.value = it }
+                        supabaseService.adminGetOverview().onSuccess { _adminOverview.value = it }
+                    }
+                    .onFailure { _adminError.value = it.message ?: "Impossible d'expulser ce joueur." }
+            } finally {
+                _adminBusy.value = false
+            }
+        }
+    }
+
+    fun adminCleanupDatabase(
+        deleteStaleMatches: Boolean,
+        deleteOrphanGuests: Boolean,
+        currentSearchQuery: String = ""
+    ) {
+        if (!_isAdmin.value || _adminBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _adminBusy.value = true
+            _adminError.value = null
+            _adminInfoMessage.value = null
+            try {
+                supabaseService.adminCleanupDatabase(deleteStaleMatches, deleteOrphanGuests)
+                    .onSuccess { summary: AdminCleanupSummary ->
+                        _adminInfoMessage.value =
+                            "Nettoyage terminé : ${summary.matchesRemoved} partie(s) et ${summary.guestsRemoved} invité(s) supprimé(s)."
+                        supabaseService.adminGetOverview().onSuccess { _adminOverview.value = it }
+                        supabaseService.adminListUsers(search = currentSearchQuery).onSuccess { _adminUsers.value = it }
+                        supabaseService.adminListMatches().onSuccess { _adminMatches.value = it }
+                    }
+                    .onFailure { _adminError.value = it.message ?: "Échec du nettoyage." }
+            } finally {
+                _adminBusy.value = false
+            }
+        }
+    }
+
+    fun adminUpdateAppRelease(
+        latestVersionCode: Int,
+        minSupportedVersionCode: Int,
+        latestVersionName: String,
+        releaseNotes: String,
+        downloadUrl: String?
+    ) {
+        if (!_isAdmin.value || _adminBusy.value) return
+        val cleanUrl = downloadUrl?.trim().orEmpty()
+        if (cleanUrl.isNotEmpty() && !cleanUrl.startsWith("https://", ignoreCase = true)) {
+            _adminError.value = "L'URL de téléchargement doit commencer par https://"
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _adminBusy.value = true
+            _adminError.value = null
+            _adminInfoMessage.value = null
+            try {
+                supabaseService.adminUpdateAppRelease(
+                    latestVersionCode = latestVersionCode,
+                    minSupportedVersionCode = minSupportedVersionCode,
+                    latestVersionName = latestVersionName,
+                    releaseNotes = releaseNotes,
+                    downloadUrl = cleanUrl.ifEmpty { null }
+                ).onSuccess { updated ->
+                    if (updated != null) {
+                        _latestAppRelease.value = updated
+                    }
+                    _adminInfoMessage.value = "Métadonnées APK enregistrées sur Supabase."
+                    supabaseService.adminGetOverview().onSuccess { _adminOverview.value = it }
+                }.onFailure {
+                    _adminError.value = it.message ?: "Échec de la mise à jour APK."
+                }
+            } finally {
+                _adminBusy.value = false
+            }
         }
     }
 

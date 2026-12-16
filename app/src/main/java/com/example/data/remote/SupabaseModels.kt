@@ -108,3 +108,56 @@ sealed interface AppUpdateStatus {
     data class OptionalAvailable(val info: AppReleaseInfo) : AppUpdateStatus
     data class RequiredBlocked(val info: AppReleaseInfo) : AppUpdateStatus
 }
+
+data class AdminOverview(
+    val totalUsers: Int,
+    val confirmedUsers: Int,
+    val guestUsers: Int,
+    val adminCount: Int,
+    val activeMatches: Int,
+    val totalMatches: Int,
+    val appRelease: AppReleaseInfo?
+)
+
+data class AdminUserRecord(
+    val id: String,
+    val email: String,
+    val callsign: String,
+    val isAnonymous: Boolean,
+    val emailConfirmed: Boolean,
+    val isAdmin: Boolean,
+    val totalPoints: Int,
+    val matchesPlayed: Int,
+    val wins: Int,
+    val totalCaptures: Int,
+    val totalEscapes: Int,
+    val createdAtIso: String,
+    val lastSignInAtIso: String?
+)
+
+data class AdminMatchPlayerSummary(
+    val playerId: String,
+    val callsign: String,
+    val role: String,
+    val captured: Boolean,
+    val extracted: Boolean,
+    val isHost: Boolean
+)
+
+data class AdminMatchRecord(
+    val id: String,
+    val sessionCode: String,
+    val arenaName: String,
+    val status: String,
+    val gameMode: String,
+    val hostPlayerId: String,
+    val hostCallsign: String,
+    val updatedAtIso: String,
+    val players: List<AdminMatchPlayerSummary>
+)
+
+data class AdminCleanupSummary(
+    val matchesRemoved: Int,
+    val guestsRemoved: Int
+)
+

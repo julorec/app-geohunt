@@ -402,4 +402,87 @@ class GameModesMechanicsTest {
         assertEquals(720, ghFromRow.grandHuntStartPingSeconds)
         assertEquals(60, ghFromRow.grandHuntEndPingSeconds)
     }
+
+    @Test
+    fun adminCodecDecodesOverviewUsersMatchesAndCleanup() {
+        val overviewJson = """
+            {
+              "total_users": 14,
+              "confirmed_users": 9,
+              "guest_users": 5,
+              "admin_count": 1,
+              "active_matches": 2,
+              "total_matches": 8,
+              "app_release": {
+                "latest_version_code": 12,
+                "min_supported_version_code": 10,
+                "latest_version_name": "1.12",
+                "release_notes": "Admin console",
+                "storage_bucket": "app-releases",
+                "storage_path": "android/manhunt.apk",
+                "download_url": null
+              }
+            }
+        """.trimIndent()
+        val overview = SupabaseCodec.decodeAdminOverview(overviewJson, "https://demo.supabase.co")
+        assertEquals(14, overview.totalUsers)
+        assertEquals(9, overview.confirmedUsers)
+        assertEquals(5, overview.guestUsers)
+        assertEquals(1, overview.adminCount)
+        assertEquals(2, overview.activeMatches)
+        assertEquals(8, overview.totalMatches)
+        assertNotNull(overview.appRelease)
+        assertEquals("https://demo.supabase.co/storage/v1/object/public/app-releases/android/manhunt.apk", overview.appRelease!!.downloadUrl)
+
+        val usersJson = """
+            [
+              {
+                "id": "u-admin-1",
+                "email": "juleslecouster@gmail.com",
+                "callsign": "Jules",
+                "is_anonymous": false,
+                "email_confirmed": true,
+                "is_admin": true,
+                "total_points": 420,
+                "matches_played": 6,
+                "wins": 4,
+                "total_captures": 7,
+                "total_escapes": 3,
+                "created_at": "2026-01-01T10:00:00Z"
+              }
+            ]
+        """.trimIndent()
+        val users = SupabaseCodec.decodeAdminUsers(usersJson)
+        assertEquals(1, users.size)
+        assertTrue(users.first().isAdmin)
+        assertEquals("Jules", users.first().callsign)
+        assertEquals(420, users.first().totalPoints)
+
+        val matchesJson = """
+            [
+              {
+                "id": "m-1",
+                "session_code": "123456",
+                "arena_name": "Parc Central",
+                "status": "ACTIVE",
+                "game_mode": "EXTRACTION",
+                "host_player_id": "u-admin-1",
+                "host_callsign": "Jules",
+                "updated_at": "2026-01-02T12:00:00Z",
+                "players": [
+                  { "player_id": "u-admin-1", "callsign": "Jules", "role": "HUNTER", "captured": false, "extracted": false, "is_host": true }
+                ]
+              }
+            ]
+        """.trimIndent()
+        val matches = SupabaseCodec.decodeAdminMatches(matchesJson)
+        assertEquals(1, matches.size)
+        assertEquals("EXTRACTION", matches.first().gameMode)
+        assertEquals(1, matches.first().players.size)
+
+        val cleanup = SupabaseCodec.decodeAdminCleanupSummary("""{"matches_removed":3,"guests_removed":2}""")
+        assertEquals(3, cleanup.matchesRemoved)
+        assertEquals(2, cleanup.guestsRemoved)
+    }
 }
+

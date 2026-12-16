@@ -822,4 +822,89 @@ object SupabaseCodec {
             else -> AppUpdateStatus.UpToDate
         }
     }
+
+    fun decodeAdminOverview(jsonBody: String, supabaseBaseUrl: String): AdminOverview {
+        val obj = JSONObject(jsonBody)
+        val releaseObj = obj.optJSONObject("app_release")
+        val release = releaseObj?.let { decodeAppReleaseInfo(it.toString(), supabaseBaseUrl) }
+        return AdminOverview(
+            totalUsers = obj.optInt("total_users", 0),
+            confirmedUsers = obj.optInt("confirmed_users", 0),
+            guestUsers = obj.optInt("guest_users", 0),
+            adminCount = obj.optInt("admin_count", 0),
+            activeMatches = obj.optInt("active_matches", 0),
+            totalMatches = obj.optInt("total_matches", 0),
+            appRelease = release
+        )
+    }
+
+    fun decodeAdminUsers(jsonBody: String): List<AdminUserRecord> {
+        val arr = JSONArray(jsonBody)
+        val result = ArrayList<AdminUserRecord>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("id", "").trim()
+            if (id.isEmpty()) continue
+            result += AdminUserRecord(
+                id = id,
+                email = if (obj.isNull("email")) "" else obj.optString("email", "").trim(),
+                callsign = obj.optString("callsign", "Sans pseudo").ifBlank { "Sans pseudo" },
+                isAnonymous = obj.optBoolean("is_anonymous", false),
+                emailConfirmed = obj.optBoolean("email_confirmed", false),
+                isAdmin = obj.optBoolean("is_admin", false),
+                totalPoints = obj.optInt("total_points", 0),
+                matchesPlayed = obj.optInt("matches_played", 0),
+                wins = obj.optInt("wins", 0),
+                totalCaptures = obj.optInt("total_captures", 0),
+                totalEscapes = obj.optInt("total_escapes", 0),
+                createdAtIso = if (obj.isNull("created_at")) "" else obj.optString("created_at", ""),
+                lastSignInAtIso = if (obj.isNull("last_sign_in_at")) null else obj.optString("last_sign_in_at", "").ifBlank { null }
+            )
+        }
+        return result
+    }
+
+    fun decodeAdminMatches(jsonBody: String): List<AdminMatchRecord> {
+        val arr = JSONArray(jsonBody)
+        val result = ArrayList<AdminMatchRecord>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("id", "").trim()
+            if (id.isEmpty()) continue
+            val playersArr = obj.optJSONArray("players") ?: JSONArray()
+            val players = ArrayList<AdminMatchPlayerSummary>(playersArr.length())
+            for (j in 0 until playersArr.length()) {
+                val p = playersArr.optJSONObject(j) ?: continue
+                players += AdminMatchPlayerSummary(
+                    playerId = p.optString("player_id", ""),
+                    callsign = p.optString("callsign", "Joueur"),
+                    role = p.optString("role", "RUNNER"),
+                    captured = p.optBoolean("captured", false),
+                    extracted = p.optBoolean("extracted", false),
+                    isHost = p.optBoolean("is_host", false)
+                )
+            }
+            result += AdminMatchRecord(
+                id = id,
+                sessionCode = obj.optString("session_code", ""),
+                arenaName = obj.optString("arena_name", "Zone"),
+                status = obj.optString("status", "LOBBY"),
+                gameMode = obj.optString("game_mode", "CLASSIC"),
+                hostPlayerId = obj.optString("host_player_id", ""),
+                hostCallsign = obj.optString("host_callsign", "Hôte"),
+                updatedAtIso = if (obj.isNull("updated_at")) "" else obj.optString("updated_at", ""),
+                players = players
+            )
+        }
+        return result
+    }
+
+    fun decodeAdminCleanupSummary(jsonBody: String): AdminCleanupSummary {
+        val obj = JSONObject(jsonBody)
+        return AdminCleanupSummary(
+            matchesRemoved = obj.optInt("matches_removed", 0),
+            guestsRemoved = obj.optInt("guests_removed", 0)
+        )
+    }
 }
+

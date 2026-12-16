@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Contrast
@@ -121,6 +122,8 @@ fun ProfileScreen(
     onCheckForUpdate: () -> Unit = {},
     onDownloadUpdate: (String) -> Unit = {},
     onShareAppClick: ((Boolean) -> Unit) -> Unit = { it(false) },
+    isAdmin: Boolean = false,
+    onOpenAdminDashboard: () -> Unit = {},
     authSession: AuthSession? = null,
     onOpenAccountManager: () -> Unit = {},
     onSignOut: () -> Unit = {},
@@ -375,6 +378,80 @@ fun ProfileScreen(
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Admin Console card (visible uniquement pour les comptes vérifiés dans public.app_admins)
+            if (isAdmin) {
+                item {
+                    Text(
+                        text = "ADMINISTRATION",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = MonoFontFamily,
+                            letterSpacing = 0.9.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = StormViolet,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        color = RadarSlate,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, StormViolet.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ProfileIconBadge(
+                                    icon = Icons.Default.AdminPanelSettings,
+                                    tint = StormViolet,
+                                    bg = StormVioletContainer
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Console Admin Supabase",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = "Ajouter/supprimer des utilisateurs, gérer les parties et les données",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = onOpenAdminDashboard,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = StormViolet,
+                                    contentColor = ObsidianBg
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("profile_open_admin_button")
+                            ) {
+                                Icon(Icons.Default.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Ouvrir la console admin", fontWeight = FontWeight.Bold)
                             }
                         }
                     }

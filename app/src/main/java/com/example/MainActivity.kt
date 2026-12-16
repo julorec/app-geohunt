@@ -96,6 +96,7 @@ import com.example.data.remote.AppUpdateStatus
 import com.example.ui.components.JoinViaQrFullScreen
 import com.example.ui.screens.AccountManagerScreen
 import com.example.ui.screens.ActiveMatchScreen
+import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.LeaderboardAndHistoryScreen
 import com.example.ui.screens.LobbyScreen
@@ -121,6 +122,7 @@ private const val ROUTE_JOIN = "join"
 private const val ROUTE_SALON = "salon"
 private const val ROUTE_PROFILE = "profile"
 private const val ROUTE_ACCOUNT_MANAGER = "account_manager"
+private const val ROUTE_ADMIN_DASHBOARD = "admin_dashboard"
 private const val ROUTE_RANKING = "ranking"
 
 private data class NavTab(
@@ -207,6 +209,13 @@ fun ManhuntApp(
     val appUpdateStatus by viewModel.appUpdateStatus.collectAsStateWithLifecycle()
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
     val updateBannerDismissed by viewModel.updateBannerDismissed.collectAsStateWithLifecycle()
+    val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+    val adminOverview by viewModel.adminOverview.collectAsStateWithLifecycle()
+    val adminUsers by viewModel.adminUsers.collectAsStateWithLifecycle()
+    val adminMatches by viewModel.adminMatches.collectAsStateWithLifecycle()
+    val adminBusy by viewModel.adminBusy.collectAsStateWithLifecycle()
+    val adminError by viewModel.adminError.collectAsStateWithLifecycle()
+    val adminInfoMessage by viewModel.adminInfoMessage.collectAsStateWithLifecycle()
 
     val openDownloadUrl: (String) -> Unit = { url ->
         // Sécurité : seuls les liens HTTPS sont ouverts pour le téléchargement d'APK
@@ -395,7 +404,8 @@ fun ManhuntApp(
         val useRail = maxWidth >= 600.dp
         val showNavChrome = currentRoute != ROUTE_SALON &&
             currentRoute != ROUTE_JOIN &&
-            currentRoute != ROUTE_ACCOUNT_MANAGER
+            currentRoute != ROUTE_ACCOUNT_MANAGER &&
+            currentRoute != ROUTE_ADMIN_DASHBOARD
 
         Scaffold(
             containerColor = ObsidianBg,
@@ -584,6 +594,11 @@ fun ManhuntApp(
                                 onCheckForUpdate = viewModel::checkForAppUpdate,
                                 onDownloadUpdate = openDownloadUrl,
                                 onShareAppClick = copyAppDownloadLink,
+                                isAdmin = isAdmin,
+                                onOpenAdminDashboard = {
+                                    viewModel.clearAdminFeedback()
+                                    navController.navigate(ROUTE_ADMIN_DASHBOARD)
+                                },
                                 authSession = authenticatedSession,
                                 onOpenAccountManager = {
                                     viewModel.clearAuthFeedback()
@@ -591,6 +606,37 @@ fun ManhuntApp(
                                 },
                                 onSignOut = viewModel::signOut
                             )
+                        }
+                        composable(ROUTE_ADMIN_DASHBOARD) {
+                            if (!isAdmin) {
+                                LaunchedEffect(Unit) {
+                                    navController.popBackStack()
+                                }
+                            } else {
+                                AdminDashboardScreen(
+                                    currentUserId = authenticatedSession.userId,
+                                    overview = adminOverview,
+                                    users = adminUsers,
+                                    matches = adminMatches,
+                                    isBusy = adminBusy,
+                                    errorMessage = adminError,
+                                    infoMessage = adminInfoMessage,
+                                    onBack = {
+                                        viewModel.clearAdminFeedback()
+                                        navController.popBackStack()
+                                    },
+                                    onRefresh = viewModel::refreshAdminDashboard,
+                                    onSearchUsers = viewModel::adminSearchUsers,
+                                    onCreateUser = viewModel::adminCreateUser,
+                                    onUpdateUser = viewModel::adminUpdateUser,
+                                    onDeleteUser = viewModel::adminDeleteUser,
+                                    onCloseMatch = viewModel::adminCloseMatch,
+                                    onKickMatchPlayer = viewModel::adminKickMatchPlayer,
+                                    onCleanupDatabase = viewModel::adminCleanupDatabase,
+                                    onUpdateAppRelease = viewModel::adminUpdateAppRelease,
+                                    onClearFeedback = viewModel::clearAdminFeedback
+                                )
+                            }
                         }
                         composable(ROUTE_ACCOUNT_MANAGER) {
                             AccountManagerScreen(
