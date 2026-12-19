@@ -629,8 +629,12 @@ class SupabaseService(
         val req = baseRequestBuilder("${credentials.restBaseUrl}/rpc/apply_extraction_phase_penalty")
             .post(payload.toRequestBody(jsonMediaType))
             .build()
-        return execute(req).map { body ->
-            runCatching { JSONObject(body).optBoolean("match_finished", false) }.getOrDefault(false)
+        return execute(req).mapCatching { body ->
+            val json = runCatching { JSONObject(body) }.getOrNull()
+            if (json != null && json.has("ok") && !json.optBoolean("ok", true)) {
+                throw IllegalStateException(json.optString("error", "Extraction refusée par le serveur."))
+            }
+            json?.optBoolean("match_finished", false) ?: false
         }
     }
 

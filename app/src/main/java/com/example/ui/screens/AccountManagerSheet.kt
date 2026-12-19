@@ -137,6 +137,19 @@ fun AccountManagerScreen(
         }
     }
 
+    LaunchedEffect(infoMessage) {
+        val msg = infoMessage.orEmpty()
+        if (msg.contains("Mot de passe mis à jour", ignoreCase = true)) {
+            currentPassword = ""
+            newPassword = ""
+            confirmPassword = ""
+        }
+        if (msg.contains("Demande envoyée", ignoreCase = true)) {
+            newEmail = ""
+            emailConfirmPassword = ""
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
