@@ -106,6 +106,25 @@ class SupabaseService(
             msg.contains("PGRST202", ignoreCase = true)
     }
 
+    internal fun formatFriendlyRpcError(err: Throwable?, rpcName: String): String {
+        val raw = err?.message.orEmpty()
+        if (raw.contains("PGRST202", ignoreCase = true) || raw.contains("HTTP 404", ignoreCase = true)) {
+            return "Fonction serveur $rpcName absente sur Supabase : exécutez supabase/schema.sql dans SQL Editor puis réessayez."
+        }
+        if (raw.contains("PGRST203", ignoreCase = true)) {
+            return "Conflit de surcharge SQL pour $rpcName : réexécutez supabase/schema.sql dans SQL Editor."
+        }
+        val jsonStart = raw.indexOf('{')
+        if (jsonStart >= 0) {
+            val extracted = runCatching {
+                val obj = JSONObject(raw.substring(jsonStart))
+                obj.optString("message", "").ifBlank { obj.optString("error_description", "") }
+            }.getOrNull()
+            if (!extracted.isNullOrBlank()) return extracted
+        }
+        return raw.ifBlank { "Erreur serveur lors de l'appel à $rpcName." }
+    }
+
     suspend fun registerOrSyncPlayer(
         playerId: String,
         callsign: String,
@@ -221,7 +240,6 @@ class SupabaseService(
             .build()
         var rpcRes = execute(rpcReq)
         if (useExtended && rpcRes.isFailure && isRpcMissingError(rpcRes.exceptionOrNull())) {
-            extendedHostMatchRpcSupported = false
             val legacyRpcPayload = SupabaseCodec.encodeUpsertHostMatchRpc(
                 hostPlayerId = hostPlayerId,
                 config = config,
@@ -231,7 +249,13 @@ class SupabaseService(
             val legacyRpcReq = baseRequestBuilder("${credentials.restBaseUrl}/rpc/upsert_host_match")
                 .post(legacyRpcPayload.toRequestBody(jsonMediaType))
                 .build()
-            rpcRes = execute(legacyRpcReq)
+            val legacyRes = execute(legacyRpcReq)
+            if (legacyRes.isSuccess) {
+                extendedHostMatchRpcSupported = false
+                rpcRes = legacyRes
+            } else {
+                rpcRes = legacyRes
+            }
         }
         if (rpcRes.isSuccess) {
             val snapshot = SupabaseCodec.decodeMatchStateSnapshot(
@@ -242,7 +266,8 @@ class SupabaseService(
             if (snapshot != null) return Result.success(snapshot)
             return Result.failure(IllegalStateException("Réponse salon invalide."))
         }
-        return Result.failure(rpcRes.exceptionOrNull() ?: IllegalStateException("Création du salon échouée."))
+        val friendly = formatFriendlyRpcError(rpcRes.exceptionOrNull(), "upsert_host_match")
+        return Result.failure(IllegalStateException(friendly, rpcRes.exceptionOrNull()))
     }
 
     suspend fun updateRosterPlayerRole(
@@ -326,7 +351,8 @@ class SupabaseService(
             if (snapshot != null) return Result.success(snapshot)
             return Result.failure(IllegalStateException("Réponse salon invalide."))
         }
-        return Result.failure(rpcRes.exceptionOrNull() ?: IllegalStateException("Impossible de rejoindre ce salon."))
+        val friendly = formatFriendlyRpcError(rpcRes.exceptionOrNull(), "join_match_by_code")
+        return Result.failure(IllegalStateException(friendly, rpcRes.exceptionOrNull()))
     }
 
     suspend fun fetchMatchSnapshot(

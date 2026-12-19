@@ -560,7 +560,7 @@ private fun QuickStartWelcomeCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             WelcomeFeatureChip(label = "GPS LIVE", modifier = Modifier.weight(1f))
-            WelcomeFeatureChip(label = "5 MODES", modifier = Modifier.weight(1f))
+            WelcomeFeatureChip(label = "2 MODES", modifier = Modifier.weight(1f))
             WelcomeFeatureChip(label = "SANS EMAIL", modifier = Modifier.weight(1f))
         }
 

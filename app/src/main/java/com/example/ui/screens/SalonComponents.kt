@@ -48,10 +48,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -100,34 +104,34 @@ internal fun LobbyPlayerRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 64.dp)
+            .defaultMinSize(minHeight = 52.dp)
             .clickable(enabled = canHostEdit, onClick = onToggleRole)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
             .testTag("lobby_player_${player.id}"),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 8.dp)
+                .padding(end = 6.dp)
         ) {
             PlayerAvatarCircle(
                 callsign = player.callsign,
                 avatarData = player.avatarData,
                 borderColor = roleAccent,
-                size = 46.dp
+                size = 36.dp
             )
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
                         text = player.callsign,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
                         maxLines = 1,
@@ -137,7 +141,7 @@ internal fun LobbyPlayerRow(
                     if (player.id == "human") {
                         Text(
                             text = "(toi)",
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
                             color = RunnerEmerald,
                             maxLines = 1,
@@ -147,16 +151,16 @@ internal fun LobbyPlayerRow(
                     if (player.isHost) {
                         Surface(
                             color = TacticalAmberContainer,
-                            shape = RoundedCornerShape(8.dp)
+                            shape = RoundedCornerShape(6.dp)
                         ) {
                             Text(
                                 text = "Hôte",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = TacticalAmber,
                                 maxLines = 1,
                                 softWrap = false,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     }
@@ -166,23 +170,23 @@ internal fun LobbyPlayerRow(
                     val readyBg = if (player.isReady) RunnerEmeraldContainer else TacticalAmberContainer
                     Surface(
                         color = readyBg,
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(6.dp),
                         modifier = Modifier.testTag("player_ready_badge_${player.id}")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = if (player.isReady) Icons.Default.CheckCircle else Icons.Default.HourglassTop,
                                 contentDescription = null,
                                 tint = readyColor,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(11.dp)
                             )
                             Text(
                                 text = if (player.isReady) "Prêt" else "En attente",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = readyColor,
                                 maxLines = 1,
@@ -194,19 +198,19 @@ internal fun LobbyPlayerRow(
             }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Surface(
                 color = if (player.role == PlayerRole.HUNTER) HunterCrimsonContainer else RunnerEmeraldContainer,
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(10.dp)
             ) {
                 Text(
                     text = player.role.labelFr,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = roleAccent,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                 )
             }
             if (canHostEdit) {
@@ -214,7 +218,7 @@ internal fun LobbyPlayerRow(
                     Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = null,
                     tint = TextSecondary,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
             if (canRemove) {
@@ -223,7 +227,7 @@ internal fun LobbyPlayerRow(
                         Icons.Default.Close,
                         contentDescription = "Retirer",
                         tint = TextMuted,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -261,7 +265,7 @@ internal fun SalonSettingsCard(
             .fillMaxWidth()
             .border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp))
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!isGrandHunt) {
                 SalonSliderSetting(
                     icon = Icons.Default.Visibility,
@@ -349,7 +353,7 @@ internal fun SalonGameModeCard(
     onGrandHuntStartPingChange: (Int) -> Unit = {},
     onGrandHuntEndPingChange: (Int) -> Unit = {}
 ) {
-    val activeGameMode = config.gameMode
+    val activeGameMode = if (config.gameMode.isTemporarilyDisabled) GameMode.CLASSIC else config.gameMode
     val topModes = listOf(GameMode.CLASSIC, GameMode.ZOMBIE, GameMode.STORM)
     val bottomModes = listOf(GameMode.EXTRACTION, GameMode.GRAND_HUNT)
 
@@ -361,19 +365,20 @@ internal fun SalonGameModeCard(
             .border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp))
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     topModes.forEach { mode ->
                         GameModeTile(
                             mode = mode,
-                            selected = activeGameMode == mode,
-                            enabled = config.isHost,
+                            selected = activeGameMode == mode && mode.isEnabled,
+                            enabled = config.isHost && mode.isEnabled,
+                            isTemporarilyDisabled = mode.isTemporarilyDisabled,
                             onClick = { onGameModeChange(mode) },
                             modifier = Modifier.weight(1f)
                         )
@@ -381,13 +386,14 @@ internal fun SalonGameModeCard(
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     bottomModes.forEach { mode ->
                         GameModeTile(
                             mode = mode,
-                            selected = activeGameMode == mode,
-                            enabled = config.isHost,
+                            selected = activeGameMode == mode && mode.isEnabled,
+                            enabled = config.isHost && mode.isEnabled,
+                            isTemporarilyDisabled = mode.isTemporarilyDisabled,
                             onClick = { onGameModeChange(mode) },
                             modifier = Modifier.weight(1f)
                         )
@@ -404,16 +410,16 @@ internal fun SalonGameModeCard(
             }
             Surface(
                 color = activeContainer.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, activeAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                    .border(1.dp, activeAccent.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
             ) {
                 Text(
                     text = activeGameMode.descriptionFr,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = TextPrimary,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                 )
             }
 
@@ -569,6 +575,7 @@ private fun GameModeTile(
     mode: GameMode,
     selected: Boolean,
     enabled: Boolean,
+    isTemporarilyDisabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -579,37 +586,75 @@ private fun GameModeTile(
         GameMode.EXTRACTION -> Triple(Icons.Default.Flag, TelemetryCyan, TelemetryCyanContainer)
         GameMode.GRAND_HUNT -> Triple(Icons.Default.Radar, TacticalAmber, TacticalAmberContainer)
     }
+    val tileBg = when {
+        isTemporarilyDisabled -> ObsidianBg.copy(alpha = 0.65f)
+        selected -> modeContainer
+        else -> ElevatedSlate
+    }
+    val tileBorder = when {
+        isTemporarilyDisabled -> SurfaceBorder.copy(alpha = 0.45f)
+        selected -> modeAccent
+        else -> SurfaceBorder
+    }
+    val iconTint = when {
+        isTemporarilyDisabled -> TextMuted
+        selected -> modeAccent
+        else -> TextSecondary
+    }
+    val labelColor = when {
+        isTemporarilyDisabled -> TextMuted
+        selected -> modeAccent
+        else -> TextPrimary
+    }
     Column(
         modifier = modifier
-            .defaultMinSize(minHeight = 84.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (selected) modeContainer else ElevatedSlate)
+            .defaultMinSize(minHeight = 58.dp)
+            .alpha(if (isTemporarilyDisabled) 0.52f else 1f)
+            .clip(RoundedCornerShape(12.dp))
+            .background(tileBg)
             .border(
-                width = if (selected) 1.8.dp else 1.dp,
-                color = if (selected) modeAccent else SurfaceBorder,
-                shape = RoundedCornerShape(16.dp)
+                width = if (selected && !isTemporarilyDisabled) 1.6.dp else 1.dp,
+                color = tileBorder,
+                shape = RoundedCornerShape(12.dp)
             )
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 12.dp)
+            .semantics {
+                if (isTemporarilyDisabled) {
+                    disabled()
+                    contentDescription = "${mode.labelFr} — bientôt disponible"
+                }
+            }
+            .clickable(enabled = enabled && !isTemporarilyDisabled, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 7.dp)
             .testTag("salon_game_mode_${mode.name.lowercase()}"),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
     ) {
         Icon(
             imageVector = modeIcon,
             contentDescription = mode.labelFr,
-            tint = if (selected) modeAccent else TextSecondary,
-            modifier = Modifier.size(24.dp)
+            tint = iconTint,
+            modifier = Modifier.size(18.dp)
         )
         Text(
             text = mode.labelFr,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-            color = if (selected) modeAccent else TextPrimary,
+            style = MaterialTheme.typography.labelLarge,
+            fontSize = 12.5.sp,
+            fontWeight = if (selected && !isTemporarilyDisabled) FontWeight.Bold else FontWeight.SemiBold,
+            color = labelColor,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
+        if (isTemporarilyDisabled) {
+            Text(
+                text = "Bientôt",
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 9.5.sp,
+                color = TextMuted,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }
 
@@ -1036,16 +1081,16 @@ internal fun SalonBoundaryCard(
 
     Surface(
         color = RadarSlate,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .fillMaxWidth()
             .border(
                 width = 1.dp,
                 color = borderColor,
-                shape = RoundedCornerShape(20.dp)
+                shape = RoundedCornerShape(14.dp)
             )
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val boundarySummary = when {
                 isExtractionMode -> "${config.extractionPhaseCount} × ${GeoUtils.formatDistance(config.extractionZoneRadiusMeters)}"
                 isStormMode -> "Tempête · ${GeoUtils.formatDistance(config.initialRadiusMeters)}"
@@ -1058,9 +1103,9 @@ internal fun SalonBoundaryCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 48.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable(enabled = config.isHost, onClick = onOpenEditor)
-                    .padding(vertical = 4.dp)
+                    .padding(vertical = 2.dp)
                     .testTag("salon_open_boundary_editor"),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -1180,13 +1225,13 @@ internal fun SalonIconBadge(
 ) {
     Box(
         modifier = Modifier
-            .size(38.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .size(32.dp)
+            .clip(RoundedCornerShape(8.dp))
             .background(ElevatedSlate)
-            .border(1.dp, SurfaceBorder, RoundedCornerShape(10.dp)),
+            .border(1.dp, SurfaceBorder, RoundedCornerShape(8.dp)),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
     }
 }
 
@@ -1199,25 +1244,25 @@ internal fun SalonCodePillButton(
 ) {
     Surface(
         color = ElevatedSlate,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(10.dp),
         modifier = modifier
-            .defaultMinSize(minHeight = 50.dp)
-            .border(1.dp, SurfaceBorder, RoundedCornerShape(12.dp))
-            .clip(RoundedCornerShape(12.dp))
+            .defaultMinSize(minHeight = 48.dp)
+            .border(1.dp, SurfaceBorder, RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 12.dp),
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
-            Icon(icon, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(19.dp))
-            Spacer(Modifier.width(6.dp))
+            Icon(icon, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(5.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = TextPrimary,
                 maxLines = 1,
@@ -1241,7 +1286,7 @@ internal fun SalonSliderSetting(
     onValueChange: (Float) -> Unit
 ) {
     val safeValue = value.coerceIn(range.start, range.endInclusive)
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1249,7 +1294,7 @@ internal fun SalonSliderSetting(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .weight(1f)
                     .padding(end = 8.dp)
@@ -1271,14 +1316,14 @@ internal fun SalonSliderSetting(
             ) {
                 Text(
                     text = valueText,
-                    style = MaterialTheme.typography.labelLarge.copy(
+                    style = MaterialTheme.typography.labelMedium.copy(
                         fontFamily = MonoFontFamily,
                         fontWeight = FontWeight.Bold
                     ),
                     color = iconTint,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                 )
             }
         }

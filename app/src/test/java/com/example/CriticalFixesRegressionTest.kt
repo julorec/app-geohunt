@@ -307,4 +307,63 @@ class CriticalFixesRegressionTest {
         val withId = SupabaseCodec.encodeRecordMatchRpc("p-1", "Lynx", entry, matchId = "match-abc")
         assertEquals("match-abc", withId.getString("p_match_id"))
     }
+
+    @Test
+    fun gameModeTemporarilyDisabledFlagsMatchExpectedAvailability() {
+        assertTrue(GameMode.CLASSIC.isEnabled)
+        assertFalse(GameMode.CLASSIC.isTemporarilyDisabled)
+        assertTrue(GameMode.ZOMBIE.isEnabled)
+        assertFalse(GameMode.ZOMBIE.isTemporarilyDisabled)
+
+        assertTrue(GameMode.STORM.isTemporarilyDisabled)
+        assertFalse(GameMode.STORM.isEnabled)
+        assertTrue(GameMode.EXTRACTION.isTemporarilyDisabled)
+        assertFalse(GameMode.EXTRACTION.isEnabled)
+        assertTrue(GameMode.GRAND_HUNT.isTemporarilyDisabled)
+        assertFalse(GameMode.GRAND_HUNT.isEnabled)
+    }
+
+    @Test
+    fun formatFriendlyRpcErrorTranslatesPostgrestSchemaCacheErrors() {
+        val service = com.example.data.remote.SupabaseService(
+            credentials = SupabaseCredentials(
+                url = "https://example.supabase.co",
+                anonKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.valid_key"
+            )
+        )
+        val pgrst202 = IllegalStateException(
+            """HTTP 404: {"code":"PGRST202","message":"Could not find the function public.upsert_host_match(...) in the schema cache"}"""
+        )
+        val friendly202 = service.formatFriendlyRpcError(pgrst202, "upsert_host_match")
+        assertTrue(friendly202.contains("upsert_host_match"))
+        assertTrue(friendly202.contains("schema.sql"))
+        assertFalse(friendly202.contains("PGRST202"))
+
+        val pgrst203 = IllegalStateException(
+            """HTTP 300: {"code":"PGRST203","message":"Could not choose the best candidate function"}"""
+        )
+        val friendly203 = service.formatFriendlyRpcError(pgrst203, "upsert_host_match")
+        assertTrue(friendly203.contains("surcharge", ignoreCase = true))
+
+        val genericJson = IllegalStateException(
+            """HTTP 400: {"message":"Code de salon invalide."}"""
+        )
+        assertEquals("Code de salon invalide.", service.formatFriendlyRpcError(genericJson, "upsert_host_match"))
+    }
+
+    @Test
+    fun encodeUpsertHostMatchRpcMatchesExtendedAndLegacySignatures() {
+        val config = MatchConfig(center = GeoPoint(48.8566, 2.3522))
+        val extended = SupabaseCodec.encodeUpsertHostMatchRpc("00000000-0000-0000-0000-000000000001", config, includeExtendedModes = true)
+        assertEquals(23, extended.length())
+        assertTrue(extended.has("p_game_mode"))
+        assertTrue(extended.has("p_mode_seed"))
+        assertTrue(extended.has("p_mode_options"))
+
+        val legacy = SupabaseCodec.encodeUpsertHostMatchRpc("00000000-0000-0000-0000-000000000001", config, includeExtendedModes = false)
+        assertEquals(20, legacy.length())
+        assertFalse(legacy.has("p_game_mode"))
+        assertFalse(legacy.has("p_mode_seed"))
+        assertFalse(legacy.has("p_mode_options"))
+    }
 }

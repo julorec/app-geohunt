@@ -587,7 +587,8 @@ fun ManhuntApp(
                                 onClearPolygon = viewModel::clearLobbyPolygon,
                                 onApplySavedPlayZone = viewModel::applySavedPlayZone,
                                 onGenerateNewSessionCode = viewModel::generateNewSessionCode,
-                                onLaunchMatch = { viewModel.startMatch() }
+                                onLaunchMatch = { viewModel.startMatch() },
+                                onRetrySync = viewModel::retryHostLobbySync
                             )
                         }
                         composable(ROUTE_PROFILE) {

@@ -1409,18 +1409,23 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         val gpsPoint = _liveGps.value?.point
         val freshCode = Random.nextInt(100000, 999999).toString()
         _lobbyConfig.update { current ->
+            val sanitizedCurrent = if (current.gameMode.isTemporarilyDisabled) {
+                current.withGameMode(GameMode.CLASSIC)
+            } else {
+                current
+            }
             val resetRoster = defaultLobbyRoster(
                 hostCallsign = prefs.callsign,
-                humanRole = current.playerRole,
+                humanRole = sanitizedCurrent.playerRole,
                 hostAvatarData = prefs.avatarData
             )
             syncCounts(
-                current.copy(
+                sanitizedCurrent.copy(
                     sessionCode = freshCode,
                     isHost = true,
                     hostCallsign = prefs.callsign,
                     playerCallsign = prefs.callsign,
-                    center = if (current.boundaryMode == PlayBoundaryMode.NONE && gpsPoint != null) gpsPoint else current.center,
+                    center = if (sanitizedCurrent.boundaryMode == PlayBoundaryMode.NONE && gpsPoint != null) gpsPoint else sanitizedCurrent.center,
                     lobbyPlayers = resetRoster
                 )
             )
@@ -1972,6 +1977,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateLobbyGameMode(mode: GameMode) {
+        if (mode.isTemporarilyDisabled) return
         _lobbyConfig.update { current ->
             val fallbackCenter = if (current.boundaryMode == PlayBoundaryMode.NONE) {
                 _liveGps.value?.point ?: current.center
@@ -1981,19 +1987,11 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
             current.withGameMode(mode, fallbackCenter = fallbackCenter)
         }
         scheduleHostLobbySync()
-        if (mode == GameMode.EXTRACTION &&
-            _lobbyConfig.value.isHost &&
-            _lobbyConfig.value.extractionPlacementMode == ExtractionPlacementMode.RANDOMIZED &&
-            _lobbyConfig.value.extractionZones.size < _lobbyConfig.value.extractionPhaseCount
-        ) {
-            generateRandomizedExtractionZones()
-        }
     }
 
     fun updateLobbyShrinkingZone(enabled: Boolean) {
-        updateLobbyGameMode(
-            if (enabled) GameMode.STORM else GameMode.CLASSIC
-        )
+        if (enabled) return
+        updateLobbyGameMode(GameMode.CLASSIC)
     }
 
     fun updateLobbyCapturedBecomesHunter(enabled: Boolean) {
@@ -2030,7 +2028,9 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         closeRealtimeAndLobbySync()
 
         val prefs = preferences.value
-        val decodedConfig = MatchQrCodec.decode(cleaned, prefs.callsign)
+        val decodedConfig = MatchQrCodec.decode(cleaned, prefs.callsign)?.let { decoded ->
+            if (decoded.gameMode.isTemporarilyDisabled) decoded.withGameMode(GameMode.CLASSIC) else decoded
+        }
         val sessionCodeToJoin: String
         if (decodedConfig != null) {
             _lobbyConfig.value = decodedConfig
@@ -2124,9 +2124,14 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                 }
             }.onFailure { err ->
                 _serverSyncState.value = ServerSyncState.OFFLINE
-                _lobbySyncMessage.value = "Erreur serveur : ${err.message ?: "vérifiez votre connexion"}"
+                val msg = err.message?.trim().orEmpty()
+                _lobbySyncMessage.value = if (msg.isNotBlank()) msg else "Erreur serveur : vérifiez votre connexion."
             }
         }
+    }
+
+    fun retryHostLobbySync() {
+        scheduleHostLobbySync(immediate = true)
     }
 
     private fun rememberAvatarsFromSnapshot(snapshot: RemoteMatchSnapshot, avatarsIncluded: Boolean) {
@@ -2412,7 +2417,12 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
             baseConfig.center
         }
 
-        val matchConfig = baseConfig.copy(
+        val sanitizedBaseConfig = if (!initiatedByRemoteStart && baseConfig.gameMode.isTemporarilyDisabled) {
+            baseConfig.withGameMode(GameMode.CLASSIC)
+        } else {
+            baseConfig
+        }
+        val matchConfig = sanitizedBaseConfig.copy(
             center = finalCenter,
             playerCallsign = prefs.callsign
         )

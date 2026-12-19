@@ -772,7 +772,7 @@ fun ProfileScreen(
                                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                     Text("Règles du jeu", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                     Text(
-                                        text = if (rulesExpanded) "Masquer le guide" else "5 modes & règles clés",
+                                        text = if (rulesExpanded) "Masquer le guide" else "2 modes actifs & règles clés",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
@@ -811,8 +811,8 @@ fun ProfileScreen(
                                 HorizontalDivider(color = SurfaceBorder)
                                 ManualItem(
                                     number = "4",
-                                    title = "5 modes de jeu",
-                                    body = "Classique (traque libre ou en zone), Zombie (fuyards capturés convertis en chasseurs), Tempête (zone qui rétrécit), Extraction (rejoindre les zones successives jusqu'à la finale) et Traque / Grande échelle (longue durée avec flou progressif et final en direct)."
+                                    title = "Modes de jeu",
+                                    body = "Classique (traque libre ou en zone) et Zombie (fuyards capturés convertis en chasseurs) sont actifs. Tempête, Extraction et Traque grande échelle sont temporairement désactivés."
                                 )
                             }
                         }

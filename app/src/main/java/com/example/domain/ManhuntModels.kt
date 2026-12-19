@@ -71,7 +71,8 @@ enum class MatchOutcome(val labelFr: String) {
 
 enum class GameMode(
     val labelFr: String,
-    val descriptionFr: String
+    val descriptionFr: String,
+    val isTemporarilyDisabled: Boolean = false
 ) {
     CLASSIC(
         labelFr = "Classique",
@@ -83,16 +84,22 @@ enum class GameMode(
     ),
     STORM(
         labelFr = "Tempête",
-        descriptionFr = "Zone circulaire qui rétrécit au fil du temps (cercle obligatoire et réglable)."
+        descriptionFr = "Zone circulaire qui rétrécit au fil du temps (cercle obligatoire et réglable).",
+        isTemporarilyDisabled = true
     ),
     EXTRACTION(
         labelFr = "Extraction",
-        descriptionFr = "Enchaînez plusieurs zones de même taille (3 pings à survivre par zone) jusqu'à l'extraction finale."
+        descriptionFr = "Enchaînez plusieurs zones de même taille (3 pings à survivre par zone) jusqu'à l'extraction finale.",
+        isTemporarilyDisabled = true
     ),
     GRAND_HUNT(
         labelFr = "Grande échelle",
-        descriptionFr = "Traque longue (1h à 6h) : pings flous et lents accélérant jusqu'à 5 min de position LIVE."
-    )
+        descriptionFr = "Traque longue (1h à 6h) : pings flous et lents accélérant jusqu'à 5 min de position LIVE.",
+        isTemporarilyDisabled = true
+    );
+
+    val isEnabled: Boolean
+        get() = !isTemporarilyDisabled
 }
 
 enum class StormShrinkMode(val labelFr: String) {

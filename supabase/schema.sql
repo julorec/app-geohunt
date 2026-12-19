@@ -401,7 +401,19 @@ $$;
 -- ============================================================================
 -- RPC Serveur 1c : Création / mise à jour sécurisée du salon par l'hôte
 -- ============================================================================
-DROP FUNCTION IF EXISTS public.upsert_host_match(UUID, TEXT, TEXT, TEXT, TEXT, TEXT, DOUBLE PRECISION, DOUBLE PRECISION, TEXT, DOUBLE PRECISION, JSONB, INTEGER, INTEGER, INTEGER, BOOLEAN, TEXT, INTEGER, INTEGER, DOUBLE PRECISION, BOOLEAN);
+DO $$
+DECLARE
+    v_fn RECORD;
+BEGIN
+    FOR v_fn IN
+        SELECT pg_get_function_identity_arguments(p.oid) AS func_args
+        FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public' AND p.proname = 'upsert_host_match'
+    LOOP
+        EXECUTE format('DROP FUNCTION IF EXISTS public.upsert_host_match(%s)', v_fn.func_args);
+    END LOOP;
+END $$;
 CREATE OR REPLACE FUNCTION public.upsert_host_match(
     p_host_player_id UUID,
     p_session_code TEXT,

@@ -147,6 +147,7 @@ fun SalonScreen(
     onApplySavedPlayZone: (SavedPlayZone) -> Unit,
     onGenerateNewSessionCode: () -> Unit,
     onLaunchMatch: () -> Unit,
+    onRetrySync: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -222,7 +223,7 @@ fun SalonScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 620.dp)
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -237,14 +238,14 @@ fun SalonScreen(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Retour",
                             tint = TextPrimary,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                     Spacer(Modifier.width(4.dp))
                     Column {
                         Text(
                             text = if (config.isHost) "Salon" else "Salon de ${config.hostCallsign}",
-                            style = MaterialTheme.typography.headlineSmall,
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary,
                             maxLines = 1,
@@ -290,15 +291,15 @@ fun SalonScreen(
             // Segmented Switcher: Salon (Code & Joueurs) | Réglages (Mode, Timers, Zone)
             Surface(
                 color = RadarSlate,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 620.dp)
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .border(1.dp, SurfaceBorder, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 14.dp, vertical = 2.dp)
+                    .border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp))
             ) {
                 Row(
-                    modifier = Modifier.padding(4.dp),
+                    modifier = Modifier.padding(3.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     SalonSegmentTab(
@@ -325,21 +326,56 @@ fun SalonScreen(
             }
 
             if (!syncStatusMessage.isNullOrBlank()) {
+                val isSyncError = !isServerConnected
                 Surface(
-                    color = ElevatedSlate,
-                    shape = RoundedCornerShape(12.dp),
+                    color = if (isSyncError) HunterCrimsonContainer.copy(alpha = 0.65f) else ElevatedSlate,
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 620.dp)
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .border(1.dp, SurfaceBorder, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 2.dp)
+                        .border(
+                            1.dp,
+                            if (isSyncError) HunterCrimson.copy(alpha = 0.55f) else SurfaceBorder,
+                            RoundedCornerShape(10.dp)
+                        )
                 ) {
-                    Text(
-                        text = syncStatusMessage,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TelemetryCyan,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = if (isSyncError && config.isHost) 4.dp else 10.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = syncStatusMessage,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isSyncError) TextPrimary else TelemetryCyan,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(vertical = 2.dp)
+                        )
+                        if (isSyncError && config.isHost) {
+                            TextButton(
+                                onClick = onRetrySync,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("salon_retry_sync_button")
+                            ) {
+                                Text(
+                                    text = "Réessayer",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TacticalAmber,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -348,41 +384,51 @@ fun SalonScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .widthIn(max = 620.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (selectedTab == 0) {
                     // 1. Code de la partie (compact & lisible)
                     item(key = "session_code") {
                         Surface(
                             color = RadarSlate,
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .border(1.dp, SurfaceBorder, RoundedCornerShape(20.dp))
+                                .border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp))
                         ) {
                             Column(
-                                modifier = Modifier.padding(16.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(
-                                    text = "CODE DE LA PARTIE",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextSecondary,
-                                    letterSpacing = 1.sp
-                                )
-                                Text(
-                                    text = formattedCode,
-                                    fontFamily = MonoFontFamily,
-                                    fontSize = 32.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = TextPrimary,
-                                    letterSpacing = 2.5.sp
-                                )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "CODE SALON",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = MonoFontFamily,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = TextMuted,
+                                        letterSpacing = 0.9.sp
+                                    )
+                                    Text(
+                                        text = formattedCode,
+                                        fontFamily = MonoFontFamily,
+                                        fontSize = 24.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = TextPrimary,
+                                        letterSpacing = 2.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     SalonCodePillButton(
                                         icon = Icons.Default.QrCode2,
@@ -442,12 +488,14 @@ fun SalonScreen(
                                 SectionLabel("Équipes · $hunterCount Chasseur · $runnerCount Fuyard")
                                 Text(
                                     text = if (config.isHost) {
-                                        "Appuyez sur un joueur pour changer son rôle"
+                                        "Touchez un joueur pour inverser son rôle"
                                     } else {
                                         "L'hôte lance quand tout le monde est prêt"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 4.dp)
                                 )
                             }
@@ -455,28 +503,28 @@ fun SalonScreen(
                                 val canShuffle = config.lobbyPlayers.size >= 2
                                 Surface(
                                     color = if (canShuffle) ElevatedSlate else ElevatedSlate.copy(alpha = 0.45f),
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 48.dp)
-                                        .border(1.dp, SurfaceBorder, RoundedCornerShape(12.dp))
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .border(1.dp, SurfaceBorder, RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable(enabled = canShuffle, onClick = onShuffleRoles)
                                         .testTag("salon_shuffle_roles_button")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         Icon(
                                             Icons.Default.Shuffle,
                                             contentDescription = null,
                                             tint = if (canShuffle) TextPrimary else TextMuted,
-                                            modifier = Modifier.size(16.dp)
+                                            modifier = Modifier.size(15.dp)
                                         )
                                         Text(
                                             "Mélanger",
-                                            style = MaterialTheme.typography.labelLarge,
+                                            style = MaterialTheme.typography.labelMedium,
                                             color = if (canShuffle) TextPrimary else TextMuted,
                                             maxLines = 1,
                                             softWrap = false
@@ -486,16 +534,16 @@ fun SalonScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(6.dp))
 
                         Surface(
                             color = RadarSlate,
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .border(1.dp, SurfaceBorder, RoundedCornerShape(20.dp))
+                                .border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp))
                         ) {
-                            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                            Column(modifier = Modifier.padding(vertical = 2.dp)) {
                                 config.lobbyPlayers.forEachIndexed { index, player ->
                                     LobbyPlayerRow(
                                         player = player,
@@ -507,7 +555,7 @@ fun SalonScreen(
                                     if (index < config.lobbyPlayers.lastIndex) {
                                         HorizontalDivider(
                                             color = SurfaceBorder,
-                                            modifier = Modifier.padding(horizontal = 14.dp)
+                                            modifier = Modifier.padding(horizontal = 12.dp)
                                         )
                                     }
                                 }
@@ -515,7 +563,7 @@ fun SalonScreen(
                                 if (config.lobbyPlayers.size < 2) {
                                     HorizontalDivider(
                                         color = SurfaceBorder,
-                                        modifier = Modifier.padding(horizontal = 14.dp)
+                                        modifier = Modifier.padding(horizontal = 12.dp)
                                     )
                                     Text(
                                         text = "Partagez le code ou le QR code pour inviter d'autres joueurs réels.",
@@ -524,7 +572,7 @@ fun SalonScreen(
                                         textAlign = TextAlign.Center,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
                                     )
                                 }
                             }
@@ -535,17 +583,17 @@ fun SalonScreen(
                         item(key = "guest_readonly_notice") {
                             Surface(
                                 color = ElevatedSlate,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp))
+                                    .border(1.dp, SurfaceBorder, RoundedCornerShape(10.dp))
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Default.Lock, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.Lock, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(15.dp))
                                     Text(
                                         text = "Paramètres définis par ${config.hostCallsign} (lecture seule).",
                                         style = MaterialTheme.typography.bodySmall,
@@ -559,7 +607,7 @@ fun SalonScreen(
                     // 1. Mode de jeu
                     item(key = "game_mode") {
                         SectionLabel("Mode de jeu")
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(4.dp))
                         SalonGameModeCard(
                             config = config,
                             isGeneratingExtractionZones = isGeneratingExtractionZones,
@@ -587,7 +635,7 @@ fun SalonScreen(
                     // 2. Zone de jeu
                     item(key = "boundary") {
                         SectionLabel("Zone de jeu")
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(4.dp))
                         SalonBoundaryCard(
                             config = config,
                             onOpenEditor = { showBoundaryScreen = true }
@@ -597,7 +645,7 @@ fun SalonScreen(
                     // 3. Réglages de la partie (timers)
                     item(key = "settings") {
                         SectionLabel("Chronomètres & révélation")
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(4.dp))
                         SalonSettingsCard(
                             config = config,
                             onPingIntervalChange = onPingIntervalChange,
@@ -617,8 +665,8 @@ fun SalonScreen(
                     .border(1.dp, SurfaceBorder)
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (config.isHost) {
                         val guestsCount = config.nonHostPlayers.size
@@ -644,24 +692,24 @@ fun SalonScreen(
                         Button(
                             onClick = onLaunchMatch,
                             enabled = canHostStart,
-                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = RunnerEmerald,
                                 contentColor = ObsidianBg,
                                 disabledContainerColor = ElevatedSlate,
                                 disabledContentColor = TextMuted
                             ),
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 60.dp)
+                                .defaultMinSize(minHeight = 50.dp)
                                 .testTag("launch_hunt_button")
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(26.dp))
-                            Spacer(Modifier.width(8.dp))
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(
                                 text = "Lancer la partie",
-                                style = MaterialTheme.typography.titleLarge,
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
                                 softWrap = false
@@ -675,7 +723,7 @@ fun SalonScreen(
                             } else {
                                 "Confirmez lorsque vous êtes prêt à commencer."
                             },
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                             color = if (amIReady) RunnerEmerald else TextSecondary,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth()
@@ -683,28 +731,28 @@ fun SalonScreen(
                         Button(
                             onClick = onToggleReady,
                             enabled = isServerConnected,
-                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (amIReady) ElevatedSlate else RunnerEmerald,
                                 contentColor = if (amIReady) RunnerEmerald else ObsidianBg,
                                 disabledContainerColor = ElevatedSlate,
                                 disabledContentColor = TextMuted
                             ),
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 60.dp)
+                                .defaultMinSize(minHeight = 50.dp)
                                 .testTag("guest_ready_toggle_button")
                         ) {
                             Icon(
                                 imageVector = if (amIReady) Icons.Default.CheckCircle else Icons.Default.HourglassTop,
                                 contentDescription = null,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(20.dp)
                             )
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(
                                 text = if (amIReady) "Prêt · Annuler" else "Je suis prêt",
-                                style = MaterialTheme.typography.titleLarge,
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
                                 softWrap = false
@@ -813,19 +861,19 @@ private fun SalonSegmentTab(
 ) {
     Surface(
         color = if (selected) ElevatedSlate else Color.Transparent,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(10.dp),
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
             .border(
                 width = 1.dp,
                 color = if (selected) RunnerEmerald.copy(alpha = 0.45f) else Color.Transparent,
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(10.dp)
             )
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -903,14 +951,14 @@ private fun SalonQuickRulesSummaryCard(
             "$durationText · Ping $pingText · $zoneText"
         }
     }
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(14.dp)
 
     Surface(
         color = RadarSlate,
         shape = shape,
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 56.dp)
+            .defaultMinSize(minHeight = 48.dp)
             .border(1.dp, SurfaceBorder, shape)
             .clip(shape)
             .clickable(onClick = onOpenSettings)
@@ -918,7 +966,7 @@ private fun SalonQuickRulesSummaryCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
