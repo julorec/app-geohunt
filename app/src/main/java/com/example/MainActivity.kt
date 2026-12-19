@@ -232,12 +232,27 @@ fun ManhuntApp(
     val copyAppDownloadLink: ((Boolean) -> Unit) -> Unit = { onResult ->
         viewModel.resolveAppDownloadUrl { url ->
             if (!url.isNullOrBlank() && url.startsWith("https://", ignoreCase = true)) {
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                if (clipboard != null) {
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Lien Manhunt GPS", url))
+                val shareLaunched = runCatching {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "Télécharger GeoHunt")
+                        putExtra(Intent.EXTRA_TEXT, "Rejoins-moi sur GeoHunt : $url")
+                    }
+                    val chooser = Intent.createChooser(shareIntent, "Partager GeoHunt").apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(chooser)
+                }.isSuccess
+                if (shareLaunched) {
                     onResult(true)
                 } else {
-                    onResult(false)
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    if (clipboard != null) {
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Lien GeoHunt", url))
+                        onResult(true)
+                    } else {
+                        onResult(false)
+                    }
                 }
             } else {
                 onResult(false)

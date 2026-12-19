@@ -178,7 +178,7 @@ class ManhuntEngine {
         val human = state.humanAgent ?: return state
         val rawMovedDist = GeoUtils.distanceMeters(human.position, newPosition)
 
-        val isInitialGpsSnap = human.trail.size <= 1 && state.humanDistanceMeters == 0.0 && rawMovedDist > 250.0
+        val isInitialGpsSnap = !state.hasReceivedHumanGpsFix
 
         val stabilizedPos = when {
             isInitialGpsSnap -> newPosition
@@ -239,6 +239,7 @@ class ManhuntEngine {
         return state.copy(
             agents = updatedAgents,
             humanDistanceMeters = state.humanDistanceMeters + effectiveDistDelta,
+            hasReceivedHumanGpsFix = true,
             lastHumanGpsAccuracyMeters = accuracyMeters,
             events = newEvents.take(20)
         )
@@ -413,7 +414,8 @@ class ManhuntEngine {
     fun tick(
         state: LiveMatchState,
         random: Random = Random.Default,
-        remoteGuestMode: Boolean = false
+        remoteGuestMode: Boolean = false,
+        multiplayerAuthoritative: Boolean = false
     ): LiveMatchState {
         if (state.phase == MatchPhase.FINISHED) return state
 
@@ -584,6 +586,7 @@ class ManhuntEngine {
 
         // --- Pings ---
         var nextPing = state.nextPingInSeconds
+        var nextPingWaveTriggeredAtSec = state.lastPingWaveTriggeredAtSec
         val isGrandHuntFinalLiveNow = nextGrandHunt?.isFinalLivePhase == true
         if (nextPhase != MatchPhase.PREPARATION) {
             if (isGrandHuntFinalLiveNow) {
@@ -592,6 +595,7 @@ class ManhuntEngine {
                 nextPing -= 1
                 if (nextPing <= 0) {
                     nextPing = nextGrandHunt?.currentPingIntervalSeconds ?: state.config.pingIntervalSeconds
+                    nextPingWaveTriggeredAtSec = nextElapsed
                     if (!remoteGuestMode) {
                         pings.removeAll { !it.isOutOfZoneAlert }
                         val activeRunners = state.agents.filter {
@@ -641,6 +645,7 @@ class ManhuntEngine {
         // --- Mise à jour des agents (limites de zone, pénalité transition Extraction, validation Extraction) ---
         val isExtractionTransition = nextExtraction?.subPhase == ExtractionSubPhase.TRANSITION
         val applyTransitionPenaltyLocally = !remoteGuestMode &&
+            !multiplayerAuthoritative &&
             nextExtraction != null &&
             nextExtraction.justLockedTransition &&
             nextPhase != MatchPhase.PREPARATION
@@ -649,7 +654,7 @@ class ManhuntEngine {
             val survivalInc = if (nextPhase == MatchPhase.HUNTING && agent.role == PlayerRole.RUNNER && !agent.captured && !agent.extracted) 1 else 0
             var updatedAgent = agent
 
-            // Pénalité de transition Extraction en mode local/solo (en multi, le ViewModel appelle aussi la RPC serveur).
+            // Pénalité de transition Extraction en mode local/solo (en multi, le ViewModel appelle la RPC serveur).
             if (applyTransitionPenaltyLocally &&
                 updatedAgent.role == PlayerRole.RUNNER &&
                 !updatedAgent.captured &&
@@ -693,8 +698,9 @@ class ManhuntEngine {
                 }
             }
 
-            // Validation d'extraction finale en mode local/solo.
+            // Validation d'extraction finale en mode local/solo (en multi, le ViewModel appelle la RPC avant mutation).
             if (!remoteGuestMode &&
+                !multiplayerAuthoritative &&
                 nextExtraction != null &&
                 nextExtraction.subPhase == ExtractionSubPhase.FINAL_HOLD &&
                 updatedAgent.isHuman &&
@@ -800,6 +806,7 @@ class ManhuntEngine {
                 remainingSeconds = nextRemaining,
                 headStartRemainingSeconds = headStartRem,
                 nextPingInSeconds = nextPing,
+                lastPingWaveTriggeredAtSec = nextPingWaveTriggeredAtSec,
                 currentZoneRadiusMeters = newRadius,
                 nextZoneRadiusMeters = nextTargetRadius,
                 isStormWaveShrinking = stormSnapshot.isShrinkingNow,
@@ -1258,6 +1265,14 @@ class ManhuntEngine {
         val syncedNextPing = when {
             syncedGrandHunt?.isFinalLivePhase == true -> 0
             syncedPhase == MatchPhase.PREPARATION -> pingInterval
+            syncedGrandHunt != null -> {
+                if (state.phase == MatchPhase.PREPARATION) {
+                    pingInterval
+                } else {
+                    val elapsedDelta = (clampedElapsed - state.elapsedSeconds).coerceAtLeast(0)
+                    (state.nextPingInSeconds - elapsedDelta).coerceIn(1, pingInterval)
+                }
+            }
             else -> {
                 val mod = huntElapsed % pingInterval
                 if (mod == 0 && huntElapsed > 0) pingInterval else pingInterval - mod

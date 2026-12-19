@@ -32,7 +32,6 @@ class ManhuntRepository(
     suspend fun isCallsignCustomized(): Boolean = prefsRepo.isCallsignCustomized()
 
     suspend fun ensureDefaultsSeeded(playerId: String, playerCallsign: String) {
-        dao.clearArenas()
         dao.deleteSeededPresetZones()
         dao.trimMatchHistoryToLimit(MAX_LOCAL_MATCH_HISTORY)
 

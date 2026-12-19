@@ -122,22 +122,7 @@ class OverpassZoneGenerator(
         val east = (center.longitude + lonDelta).coerceIn(-179.9, 179.9)
         val bbox = String.format(Locale.US, "%.5f,%.5f,%.5f,%.5f", south, west, north, east)
 
-        val query = """
-            [out:json][timeout:10];
-            (
-              way["highway"~"^(footway|path|pedestrian|residential|living_street|unclassified|tertiary|secondary|service|cycleway|track)$"]($bbox);
-              way["leisure"~"^(park|pitch|playground|garden|recreation_ground)$"]($bbox);
-              way["landuse"~"^(grass|recreation_ground|meadow|village_green)$"]($bbox);
-              way["natural"~"^(water|wetland|cliff)$"]($bbox);
-              way["waterway"]($bbox);
-              way["railway"]($bbox);
-              way["highway"~"^(motorway|motorway_link|trunk|trunk_link)$"]($bbox);
-              way["landuse"~"^(industrial|military|quarry|railway|reservoir|basin|construction)$"]($bbox);
-              way["access"~"^(private|no)$"]($bbox);
-              way["building"]($bbox);
-            );
-            out center bb;
-        """.trimIndent()
+        val query = buildOverpassQuery(bbox, radiusMeters)
 
         for (url in endpoints) {
             try {
@@ -160,6 +145,31 @@ class OverpassZoneGenerator(
     }
 
     companion object {
+        const val MAX_BUILDING_QUERY_RADIUS_METERS = 1_500.0
+
+        internal fun buildOverpassQuery(bbox: String, radiusMeters: Double): String {
+            val buildingClause = if (radiusMeters <= MAX_BUILDING_QUERY_RADIUS_METERS) {
+                "\n              way[\"building\"]($bbox);"
+            } else {
+                ""
+            }
+            return """
+                [out:json][timeout:12];
+                (
+                  way["highway"~"^(footway|path|pedestrian|residential|living_street|unclassified|tertiary|secondary|service|cycleway|track)$"]($bbox);
+                  way["leisure"~"^(park|pitch|playground|garden|recreation_ground)$"]($bbox);
+                  way["landuse"~"^(grass|recreation_ground|meadow|village_green)$"]($bbox);
+                  way["natural"~"^(water|wetland|cliff)$"]($bbox);
+                  way["waterway"]($bbox);
+                  way["railway"]($bbox);
+                  way["highway"~"^(motorway|motorway_link|trunk|trunk_link)$"]($bbox);
+                  way["landuse"~"^(industrial|military|quarry|railway|reservoir|basin|construction)$"]($bbox);
+                  way["access"~"^(private|no)$"]($bbox);$buildingClause
+                );
+                out center bb;
+            """.trimIndent()
+        }
+
         private val WALKABLE_HIGHWAYS = setOf(
             "footway", "path", "pedestrian", "residential", "living_street",
             "unclassified", "tertiary", "secondary", "service", "cycleway", "track"

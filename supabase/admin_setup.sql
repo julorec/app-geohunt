@@ -103,7 +103,7 @@ BEGIN
     FROM auth.users;
 
     SELECT COUNT(*) INTO v_admin_count FROM public.app_admins;
-    SELECT COUNT(*) FILTER (WHERE status <> 'FINISHED'), COUNT(*)
+    SELECT COUNT(*) FILTER (WHERE status IN ('LOBBY', 'PREPARATION', 'HUNTING')), COUNT(*)
     INTO v_active_matches, v_total_matches
     FROM public.matches;
 
@@ -146,8 +146,8 @@ BEGIN
             'total_points', COALESCE(p.total_points, 0),
             'matches_played', COALESCE(p.matches_played, 0),
             'wins', COALESCE(p.wins, 0),
-            'total_captures', COALESCE(p.total_captures, 0),
-            'total_escapes', COALESCE(p.total_escapes, 0),
+            'total_captures', COALESCE(p.captures, 0),
+            'total_escapes', COALESCE(p.evasions, 0),
             'created_at', COALESCE(u.created_at, NOW()),
             'last_sign_in_at', u.last_sign_in_at
         ) AS item
@@ -230,7 +230,7 @@ BEGIN
         'email', v_now, v_now, v_now
     );
 
-    INSERT INTO public.players (id, callsign, total_points, matches_played, wins, total_captures, total_escapes, updated_at)
+    INSERT INTO public.players (id, callsign, total_points, matches_played, wins, captures, evasions, updated_at)
     VALUES (v_new_uid, v_callsign, 0, 0, 0, 0, 0, v_now)
     ON CONFLICT (id) DO UPDATE SET callsign = EXCLUDED.callsign, updated_at = v_now;
 
@@ -256,12 +256,15 @@ SET search_path = public, auth, extensions
 AS $$
 DECLARE
     v_admin_uid UUID;
+    v_actor_role TEXT;
+    v_target_admin_role TEXT;
     v_callsign TEXT := COALESCE(LEFT(NULLIF(TRIM(COALESCE(p_callsign, '')), ''), 24), 'Joueur');
     v_target_email TEXT;
     v_target_anon BOOLEAN := TRUE;
 BEGIN
     v_admin_uid := public.assert_is_admin();
 
+    SELECT role INTO v_actor_role FROM public.app_admins WHERE user_id = v_admin_uid LIMIT 1;
     SELECT LOWER(email), COALESCE(is_anonymous, email IS NULL)
     INTO v_target_email, v_target_anon
     FROM auth.users WHERE id = p_target_user_id;
@@ -270,7 +273,16 @@ BEGIN
         RAISE EXCEPTION 'Utilisateur introuvable.' USING ERRCODE = 'P0002';
     END IF;
 
-    INSERT INTO public.players (id, callsign, total_points, matches_played, wins, total_captures, total_escapes, updated_at)
+    SELECT role INTO v_target_admin_role
+    FROM public.app_admins
+    WHERE user_id = p_target_user_id OR (v_target_email IS NOT NULL AND LOWER(email) = v_target_email)
+    LIMIT 1;
+
+    IF v_target_admin_role = 'super_admin' AND COALESCE(v_actor_role, 'admin') <> 'super_admin' THEN
+        RAISE EXCEPTION 'Seul un super_admin peut modifier un compte super_admin.' USING ERRCODE = '42501';
+    END IF;
+
+    INSERT INTO public.players (id, callsign, total_points, matches_played, wins, captures, evasions, updated_at)
     VALUES (
         p_target_user_id, v_callsign,
         GREATEST(0, COALESCE(p_total_points, 0)),
@@ -285,8 +297,8 @@ BEGIN
         total_points = EXCLUDED.total_points,
         matches_played = EXCLUDED.matches_played,
         wins = EXCLUDED.wins,
-        total_captures = EXCLUDED.total_captures,
-        total_escapes = EXCLUDED.total_escapes,
+        captures = EXCLUDED.captures,
+        evasions = EXCLUDED.evasions,
         updated_at = NOW();
 
     UPDATE auth.users
@@ -332,6 +344,9 @@ SET search_path = public, auth
 AS $$
 DECLARE
     v_admin_uid UUID;
+    v_actor_role TEXT;
+    v_target_email TEXT;
+    v_target_admin_role TEXT;
     v_match_id UUID;
 BEGIN
     v_admin_uid := public.assert_is_admin();
@@ -342,6 +357,17 @@ BEGIN
         RAISE EXCEPTION 'Impossible de supprimer votre propre compte administrateur.' USING ERRCODE = '42501';
     END IF;
 
+    SELECT role INTO v_actor_role FROM public.app_admins WHERE user_id = v_admin_uid LIMIT 1;
+    SELECT LOWER(email) INTO v_target_email FROM auth.users WHERE id = p_target_user_id;
+    SELECT role INTO v_target_admin_role
+    FROM public.app_admins
+    WHERE user_id = p_target_user_id OR (v_target_email IS NOT NULL AND LOWER(email) = v_target_email)
+    LIMIT 1;
+
+    IF v_target_admin_role = 'super_admin' AND COALESCE(v_actor_role, 'admin') <> 'super_admin' THEN
+        RAISE EXCEPTION 'Seul un super_admin peut supprimer un compte super_admin.' USING ERRCODE = '42501';
+    END IF;
+
     FOR v_match_id IN SELECT match_id FROM public.match_players WHERE player_id = p_target_user_id::text LOOP
         DELETE FROM public.match_players WHERE match_id = v_match_id AND player_id = p_target_user_id::text;
         BEGIN PERFORM public.close_match_if_empty(v_match_id); EXCEPTION WHEN OTHERS THEN NULL; END;
@@ -349,7 +375,8 @@ BEGIN
 
     DELETE FROM public.match_players WHERE player_id = p_target_user_id::text;
     DELETE FROM public.matches WHERE host_player_id = p_target_user_id;
-    DELETE FROM public.app_admins WHERE user_id = p_target_user_id;
+    DELETE FROM public.app_admins
+    WHERE user_id = p_target_user_id OR (v_target_email IS NOT NULL AND LOWER(email) = v_target_email);
     DELETE FROM public.players WHERE id = p_target_user_id;
     DELETE FROM auth.identities WHERE user_id = p_target_user_id;
     DELETE FROM auth.users WHERE id = p_target_user_id;
@@ -411,7 +438,7 @@ BEGIN
         DELETE FROM public.match_players WHERE match_id = p_match_id;
         DELETE FROM public.matches WHERE id = p_match_id;
     ELSE
-        UPDATE public.matches SET status = 'FINISHED', outcome = COALESCE(outcome, 'ABORTED'), updated_at = NOW()
+        UPDATE public.matches SET status = 'FINISHED', outcome = COALESCE(outcome, 'ABORTED'), finished_at = COALESCE(finished_at, NOW()), updated_at = NOW()
         WHERE id = p_match_id;
     END IF;
 END;

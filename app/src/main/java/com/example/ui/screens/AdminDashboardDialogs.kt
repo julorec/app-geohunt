@@ -44,6 +44,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.data.auth.AuthValidator
 import com.example.data.remote.AdminUserRecord
 import com.example.ui.theme.HunterCrimson
 import com.example.ui.theme.ObsidianBg
@@ -164,12 +165,13 @@ fun AdminCreateUserDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val trimmedEmail = email.trim()
+                    val trimmedEmail = AuthValidator.normalizeEmail(email)
+                    val pwdErr = AuthValidator.passwordValidationErrorFr(password)
                     when {
-                        !trimmedEmail.contains("@") || !trimmedEmail.contains(".") ->
+                        !AuthValidator.isValidEmail(trimmedEmail) ->
                             localError = "Adresse email invalide."
-                        password.length < 8 ->
-                            localError = "Le mot de passe doit contenir au moins 8 caractères."
+                        pwdErr != null ->
+                            localError = pwdErr
                         else ->
                             onCreate(trimmedEmail, password, callsign.trim(), autoConfirm)
                     }
@@ -354,9 +356,12 @@ fun AdminEditUserDialog(
             Button(
                 onClick = {
                     val cleanPwd = newPassword.trim()
-                    if (cleanPwd.isNotEmpty() && cleanPwd.length < 8) {
-                        localError = "Le nouveau mot de passe doit contenir au moins 8 caractères."
-                        return@Button
+                    if (cleanPwd.isNotEmpty()) {
+                        val pwdErr = AuthValidator.passwordValidationErrorFr(cleanPwd)
+                        if (pwdErr != null) {
+                            localError = pwdErr
+                            return@Button
+                        }
                     }
                     onSave(
                         callsign.trim().ifBlank { "Joueur" },

@@ -50,6 +50,7 @@ data class ExtractionRuntimeState(
     val transitionRemainingSeconds: Int = 0,
     val finalHoldProgressSeconds: Int = 0,
     val finalHoldTargetSeconds: Int = 30,
+    val finalHoldGraceSeconds: Int = 0,
     val isFinalZone: Boolean = false,
     val justLockedTransition: Boolean = false,
     val lockedPhaseIndex: Int = 0
@@ -104,6 +105,7 @@ data class GrandHuntRuntimeState(
 
 object ExtractionSolver {
     const val DEFAULT_PINGS_PER_PHASE = 3
+    const val FINAL_HOLD_GRACE_SECONDS = 4
 
     fun requiredMinimumDurationSeconds(config: MatchConfig): Int {
         val phases = config.extractionPhaseCount.coerceIn(
@@ -261,10 +263,36 @@ object ExtractionSolver {
                 )
             } else {
                 val prevHold = previousState?.finalHoldProgressSeconds ?: 0
-                val nextHold = when {
-                    !isHumanInsideFinalZone -> 0
-                    incrementFinalHold -> (prevHold + 1).coerceAtMost(finalHoldTarget)
-                    else -> prevHold.coerceAtMost(finalHoldTarget)
+                val prevGrace = previousState?.finalHoldGraceSeconds ?: 0
+                val nextGrace: Int
+                val nextHold: Int
+                if (isHumanInsideFinalZone) {
+                    nextGrace = 0
+                    nextHold = if (incrementFinalHold) {
+                        (prevHold + 1).coerceAtMost(finalHoldTarget)
+                    } else {
+                        prevHold.coerceAtMost(finalHoldTarget)
+                    }
+                } else {
+                    if (incrementFinalHold) {
+                        val updatedGrace = prevGrace + 1
+                        if (updatedGrace > FINAL_HOLD_GRACE_SECONDS) {
+                            nextGrace = 0
+                            nextHold = 0
+                        } else {
+                            nextGrace = updatedGrace
+                            nextHold = prevHold.coerceAtMost(finalHoldTarget)
+                        }
+                    } else {
+                        // Sync tick: preserve hold progress while inside the grace window
+                        if (prevGrace > FINAL_HOLD_GRACE_SECONDS) {
+                            nextGrace = 0
+                            nextHold = 0
+                        } else {
+                            nextGrace = prevGrace
+                            nextHold = prevHold.coerceAtMost(finalHoldTarget)
+                        }
+                    }
                 }
                 ExtractionRuntimeState(
                     currentPhaseIndex = finalPhaseIdx,
@@ -278,6 +306,7 @@ object ExtractionSolver {
                     transitionRemainingSeconds = 0,
                     finalHoldProgressSeconds = nextHold,
                     finalHoldTargetSeconds = finalHoldTarget,
+                    finalHoldGraceSeconds = nextGrace,
                     isFinalZone = true,
                     justLockedTransition = false,
                     lockedPhaseIndex = finalPhaseIdx

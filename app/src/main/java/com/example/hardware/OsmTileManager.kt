@@ -13,12 +13,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import okhttp3.Cache
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.File
 import java.security.MessageDigest
 import java.util.Collections
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 data class TileDrawLookup(
@@ -37,14 +42,25 @@ data class TileDrawLookup(
  * Automatically rejects HTTP 200 placeholder/watermark images (e.g., Esri "Map data not yet available"
  * or API-key watermark responses) so the fallback chain always renders real map data.
  */
-class OsmTileManager {
+class OsmTileManager(
+    cacheDir: File? = null
+) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val osmHostSemaphores = ConcurrentHashMap<String, Semaphore>()
 
     private val client = OkHttpClient.Builder()
         .dispatcher(Dispatcher().apply {
-            maxRequests = 32
-            maxRequestsPerHost = 12
+            maxRequests = 16
+            maxRequestsPerHost = 4
         })
+        .apply {
+            if (cacheDir != null) {
+                runCatching {
+                    cacheDir.mkdirs()
+                    cache(Cache(cacheDir, DISK_CACHE_MAX_BYTES))
+                }
+            }
+        }
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
@@ -132,26 +148,38 @@ class OsmTileManager {
         }
     }
 
-    private fun fetchNativeTile(url: String): ImageBitmap? {
-        return runCatching {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", "ManhuntGPS-Android/1.12 (tactical-gps-game)")
-                .header("Accept", "image/png,image/jpeg,image/webp,*/*;q=0.8")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val contentType = resp.header("Content-Type")
-                val etag = resp.header("ETag")
-                val bytes = resp.body?.bytes() ?: return@use null
-                if (isBlockedPlaceholderTile(contentType, etag, bytes)) return@use null
-                val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@use null
-                raw.asImageBitmap()
-            }
-        }.getOrNull()
+    private suspend fun fetchNativeTile(url: String): ImageBitmap? {
+        val host = runCatching { java.net.URI(url).host?.lowercase(Locale.US) }.getOrNull()
+        val isOsmHost = host != null && (host.contains("openstreetmap.org") || host.contains("openstreetmap.fr"))
+        val executeFetch: () -> ImageBitmap? = {
+            runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "ManhuntGPS-Android/1.12 (tactical-gps-game)")
+                    .header("Accept", "image/png,image/jpeg,image/webp,*/*;q=0.8")
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val contentType = resp.header("Content-Type")
+                    val etag = resp.header("ETag")
+                    val bytes = resp.body?.bytes() ?: return@use null
+                    if (isBlockedPlaceholderTile(contentType, etag, bytes)) return@use null
+                    val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@use null
+                    raw.asImageBitmap()
+                }
+            }.getOrNull()
+        }
+        return if (isOsmHost && host != null) {
+            val sem = osmHostSemaphores.getOrPut(host) { Semaphore(OSM_MAX_CONCURRENT_PER_HOST) }
+            sem.withPermit { executeFetch() }
+        } else {
+            executeFetch()
+        }
     }
 
     companion object {
+        private const val DISK_CACHE_MAX_BYTES = 48L * 1024L * 1024L
+        private const val OSM_MAX_CONCURRENT_PER_HOST = 2
         private val osmSubdomains = arrayOf("a", "b", "c")
 
         // Known Esri "Map data not yet available" HTTP 200 placeholder tile signature

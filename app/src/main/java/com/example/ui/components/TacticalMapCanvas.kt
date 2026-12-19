@@ -7,8 +7,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,6 +72,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -178,9 +184,9 @@ fun TacticalMatchMap(
     osmTilesEnabled: Boolean,
     compassHeadingDeg: Double,
     gpsAccuracyMeters: Float?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    bottomControlsPadding: Dp = 108.dp
 ) {
-    val tileTick by tileManager.tileUpdateTick.collectAsStateWithLifecycle()
     val human = matchState.humanAgent
     var cameraCenter by remember { mutableStateOf(human?.position ?: matchState.config.center) }
     var followPlayer by remember { mutableStateOf(true) }
@@ -255,46 +261,61 @@ fun TacticalMatchMap(
             .clipToBounds()
             .onSizeChanged { mapSize = it }
             .pointerInput(tileBasePx) {
-                detectTransformGestures { centroid, pan, gestureZoom, gestureRotation ->
-                    val oldZoom = latestZoom
-                    val oldRot = latestRotation
-                    var newRot = oldRot
-                    if (abs(gestureRotation) > 0.01f) {
-                        autoRotateWithCompass = false
-                        isGesturingRotation = true
-                        newRot = oldRot + gestureRotation
-                        targetRotationDeg = newRot
-                    }
-                    val newZoom = if (gestureZoom != 1f) {
-                        val delta = ln(gestureZoom.toDouble()) / ln(2.0)
-                        (oldZoom + delta).coerceIn(MIN_MAP_ZOOM, MAX_MAP_ZOOM)
-                    } else {
-                        oldZoom
-                    }
-                    if (newZoom != oldZoom) {
-                        zoom = newZoom
-                    }
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    try {
+                        do {
+                            val event = awaitPointerEvent()
+                            val gestureZoom = event.calculateZoom()
+                            val gestureRotation = event.calculateRotation()
+                            val pan = event.calculatePan()
+                            val centroid = event.calculateCentroid(useCurrent = false)
+                            if (gestureZoom != 1f || abs(gestureRotation) > 0.01f || pan != Offset.Zero) {
+                                val oldZoom = latestZoom
+                                val oldRot = latestRotation
+                                var newRot = oldRot
+                                if (abs(gestureRotation) > 0.01f) {
+                                    autoRotateWithCompass = false
+                                    isGesturingRotation = true
+                                    newRot = oldRot + gestureRotation
+                                    targetRotationDeg = newRot
+                                }
+                                val newZoom = if (gestureZoom != 1f) {
+                                    val delta = ln(gestureZoom.toDouble()) / ln(2.0)
+                                    (oldZoom + delta).coerceIn(MIN_MAP_ZOOM, MAX_MAP_ZOOM)
+                                } else {
+                                    oldZoom
+                                }
+                                if (newZoom != oldZoom) {
+                                    zoom = newZoom
+                                }
 
-                    val w = latestMapSize.width.toDouble()
-                    val h = latestMapSize.height.toDouble()
-                    if (pan != Offset.Zero) {
-                        followPlayer = false
-                    }
-                    if (w > 0.0 && h > 0.0 && (pan != Offset.Zero || newZoom != oldZoom || newRot != oldRot)) {
-                        val ox = centroid.x.toDouble() - w / 2.0
-                        val oy = centroid.y.toDouble() - h / 2.0
-                        val (oldCx, oldCy) = GeoUtils.latLonToWorldPixel(latestCenter, oldZoom, tileBasePx)
-                        val (wOx, wOy) = screenDeltaToWorldDelta(ox, oy, oldRot)
-                        val anchor = GeoUtils.worldPixelToLatLon(oldCx + wOx, oldCy + wOy, oldZoom, tileBasePx)
-                        val (anchorNewX, anchorNewY) = GeoUtils.latLonToWorldPixel(anchor, newZoom, tileBasePx)
-                        val (newWOx, newWOy) = screenDeltaToWorldDelta(ox + pan.x.toDouble(), oy + pan.y.toDouble(), newRot)
-                        val updated = GeoUtils.worldPixelToLatLon(
-                            anchorNewX - newWOx,
-                            anchorNewY - newWOy,
-                            newZoom,
-                            tileBasePx
-                        )
-                        cameraCenter = updated.copy(latitude = updated.latitude.coerceIn(-82.0, 82.0))
+                                val w = latestMapSize.width.toDouble()
+                                val h = latestMapSize.height.toDouble()
+                                if (pan != Offset.Zero) {
+                                    followPlayer = false
+                                }
+                                if (w > 0.0 && h > 0.0 && centroid != Offset.Unspecified && (pan != Offset.Zero || newZoom != oldZoom || newRot != oldRot)) {
+                                    val ox = centroid.x.toDouble() - w / 2.0
+                                    val oy = centroid.y.toDouble() - h / 2.0
+                                    val (oldCx, oldCy) = GeoUtils.latLonToWorldPixel(latestCenter, oldZoom, tileBasePx)
+                                    val (wOx, wOy) = screenDeltaToWorldDelta(ox, oy, oldRot)
+                                    val anchor = GeoUtils.worldPixelToLatLon(oldCx + wOx, oldCy + wOy, oldZoom, tileBasePx)
+                                    val (anchorNewX, anchorNewY) = GeoUtils.latLonToWorldPixel(anchor, newZoom, tileBasePx)
+                                    val (newWOx, newWOy) = screenDeltaToWorldDelta(ox + pan.x.toDouble(), oy + pan.y.toDouble(), newRot)
+                                    val updated = GeoUtils.worldPixelToLatLon(
+                                        anchorNewX - newWOx,
+                                        anchorNewY - newWOy,
+                                        newZoom,
+                                        tileBasePx
+                                    )
+                                    cameraCenter = updated.copy(latitude = updated.latitude.coerceIn(-82.0, 82.0))
+                                }
+                                event.changes.forEach { if (it.pressed) it.consume() }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    } finally {
+                        isGesturingRotation = false
                     }
                 }
             }
@@ -324,9 +345,18 @@ fun TacticalMatchMap(
             latestPings.filter { it.blurRadiusMeters < 5.0 || it.isOutOfZoneAlert }
         }
 
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val _tickTrigger = tileTick
+        OsmTileBackgroundCanvas(
+            cameraCenter = cameraCenter,
+            zoom = zoom,
+            tileBasePx = tileBasePx,
+            rotationDeg = activeRotationDeg,
+            tileManager = tileManager,
+            osmTilesEnabled = osmTilesEnabled,
+            isNightMode = isNightMap,
+            modifier = Modifier.fillMaxSize()
+        )
 
+        Canvas(modifier = Modifier.fillMaxSize()) {
             val (centerWorldX, centerWorldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom, tileBasePx)
             fun toCanvasScreen(point: GeoPoint): Offset {
                 val (wx, wy) = GeoUtils.latLonToWorldPixel(point, zoom, tileBasePx)
@@ -343,18 +373,6 @@ fun TacticalMatchMap(
                 val mpp = GeoUtils.metersPerPixel(cameraCenter.latitude, zoom, tileBasePx)
                 return (meters / mpp).toFloat().coerceAtLeast(1f)
             }
-
-            // 1. Fond de carte sans clé API, lisible jour & nuit selon l'heure locale
-            drawBaseMap(
-                size = size,
-                cameraCenter = cameraCenter,
-                zoom = zoom,
-                tileBasePx = tileBasePx,
-                rotationDeg = activeRotationDeg,
-                tileManager = tileManager,
-                osmTilesEnabled = osmTilesEnabled,
-                isNightMode = isNightMap
-            )
 
             // 2. Limite de zone (halo adaptatif jour/nuit + contour net)
             val extState = matchState.extractionState
@@ -625,7 +643,7 @@ fun TacticalMatchMap(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
-                .padding(start = 14.dp, bottom = 108.dp),
+                .padding(start = 14.dp, bottom = bottomControlsPadding),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.Start
         ) {
@@ -651,7 +669,7 @@ fun TacticalMatchMap(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
-                .padding(end = 14.dp, bottom = 108.dp),
+                .padding(end = 14.dp, bottom = bottomControlsPadding),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -1002,7 +1020,6 @@ fun PlayBoundaryEditorMap(
     extractionZones: List<GeoPoint> = emptyList(),
     extractionZoneRadiusMeters: Double = 120.0
 ) {
-    val tileTick by tileManager.tileUpdateTick.collectAsStateWithLifecycle()
     var cameraCenter by remember { mutableStateOf(center) }
     var zoom by remember { mutableDoubleStateOf(14.8) }
     var targetRotationDeg by remember { mutableFloatStateOf(0f) }
@@ -1060,46 +1077,76 @@ fun PlayBoundaryEditorMap(
     val editorPolyPath = remember { Path() }
 
     Box(modifier = modifier.background(if (osmTilesEnabled) MapColorThemes.canvasFallbackFor(isNightMap) else ObsidianBg)) {
+        OsmTileBackgroundCanvas(
+            cameraCenter = cameraCenter,
+            zoom = zoom,
+            tileBasePx = tileBasePx,
+            rotationDeg = activeRotationDeg,
+            tileManager = tileManager,
+            osmTilesEnabled = osmTilesEnabled,
+            isNightMode = isNightMap,
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+        )
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
                 .pointerInput(tileBasePx) {
-                    detectTransformGestures { centroid, pan, gestureZoom, gestureRotation ->
-                        val oldZoom = latestZoom
-                        val oldRot = latestRotation
-                        var newRot = oldRot
-                        if (abs(gestureRotation) > 0.01f) {
-                            isGesturingRotation = true
-                            newRot = oldRot + gestureRotation
-                            targetRotationDeg = newRot
-                        }
-                        val newZoom = if (gestureZoom != 1f) {
-                            val delta = ln(gestureZoom.toDouble()) / ln(2.0)
-                            (oldZoom + delta).coerceIn(MIN_MAP_ZOOM, MAX_MAP_ZOOM)
-                        } else {
-                            oldZoom
-                        }
-                        if (newZoom != oldZoom) {
-                            zoom = newZoom
-                        }
-                        val w = canvasSize.width.toDouble()
-                        val h = canvasSize.height.toDouble()
-                        if (w > 0.0 && h > 0.0 && (pan != Offset.Zero || newZoom != oldZoom || newRot != oldRot)) {
-                            val ox = centroid.x.toDouble() - w / 2.0
-                            val oy = centroid.y.toDouble() - h / 2.0
-                            val (oldCx, oldCy) = GeoUtils.latLonToWorldPixel(latestCenter, oldZoom, tileBasePx)
-                            val (wOx, wOy) = screenDeltaToWorldDelta(ox, oy, oldRot)
-                            val anchor = GeoUtils.worldPixelToLatLon(oldCx + wOx, oldCy + wOy, oldZoom, tileBasePx)
-                            val (anchorNewX, anchorNewY) = GeoUtils.latLonToWorldPixel(anchor, newZoom, tileBasePx)
-                            val (newWOx, newWOy) = screenDeltaToWorldDelta(ox + pan.x.toDouble(), oy + pan.y.toDouble(), newRot)
-                            val updated = GeoUtils.worldPixelToLatLon(
-                                anchorNewX - newWOx,
-                                anchorNewY - newWOy,
-                                newZoom,
-                                tileBasePx
-                            )
-                            cameraCenter = updated.copy(latitude = updated.latitude.coerceIn(-82.0, 82.0))
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        try {
+                            do {
+                                val event = awaitPointerEvent()
+                                val gestureZoom = event.calculateZoom()
+                                val gestureRotation = event.calculateRotation()
+                                val pan = event.calculatePan()
+                                val centroid = event.calculateCentroid(useCurrent = false)
+                                if (gestureZoom != 1f || abs(gestureRotation) > 0.01f || pan != Offset.Zero) {
+                                    val oldZoom = latestZoom
+                                    val oldRot = latestRotation
+                                    var newRot = oldRot
+                                    if (abs(gestureRotation) > 0.01f) {
+                                        isGesturingRotation = true
+                                        newRot = oldRot + gestureRotation
+                                        targetRotationDeg = newRot
+                                    }
+                                    val newZoom = if (gestureZoom != 1f) {
+                                        val delta = ln(gestureZoom.toDouble()) / ln(2.0)
+                                        (oldZoom + delta).coerceIn(MIN_MAP_ZOOM, MAX_MAP_ZOOM)
+                                    } else {
+                                        oldZoom
+                                    }
+                                    if (newZoom != oldZoom) {
+                                        zoom = newZoom
+                                    }
+                                    val w = canvasSize.width.toDouble()
+                                    val h = canvasSize.height.toDouble()
+                                    if (w > 0.0 && h > 0.0 && centroid != Offset.Unspecified && (pan != Offset.Zero || newZoom != oldZoom || newRot != oldRot)) {
+                                        val ox = centroid.x.toDouble() - w / 2.0
+                                        val oy = centroid.y.toDouble() - h / 2.0
+                                        val (oldCx, oldCy) = GeoUtils.latLonToWorldPixel(latestCenter, oldZoom, tileBasePx)
+                                        val (wOx, wOy) = screenDeltaToWorldDelta(ox, oy, oldRot)
+                                        val anchor = GeoUtils.worldPixelToLatLon(oldCx + wOx, oldCy + wOy, oldZoom, tileBasePx)
+                                        val (anchorNewX, anchorNewY) = GeoUtils.latLonToWorldPixel(anchor, newZoom, tileBasePx)
+                                        val (newWOx, newWOy) = screenDeltaToWorldDelta(ox + pan.x.toDouble(), oy + pan.y.toDouble(), newRot)
+                                        val updated = GeoUtils.worldPixelToLatLon(
+                                            anchorNewX - newWOx,
+                                            anchorNewY - newWOy,
+                                            newZoom,
+                                            tileBasePx
+                                        )
+                                        cameraCenter = updated.copy(latitude = updated.latitude.coerceIn(-82.0, 82.0))
+                                    }
+                                    // Consume only multi-touch / drag events so single taps still reach detectTapGestures
+                                    if (event.changes.count { it.pressed } > 1 || pan.getDistanceSquared() > 4f || gestureZoom != 1f || abs(gestureRotation) > 0.01f) {
+                                        event.changes.forEach { if (it.pressed) it.consume() }
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
+                        } finally {
+                            isGesturingRotation = false
                         }
                     }
                 }
@@ -1125,7 +1172,6 @@ fun PlayBoundaryEditorMap(
                 }
         ) {
             canvasSize = size
-            val _tick = tileTick
 
             val (centerWorldX, centerWorldY) = GeoUtils.latLonToWorldPixel(cameraCenter, zoom, tileBasePx)
             fun toScreen(point: GeoPoint): Offset {
@@ -1143,17 +1189,6 @@ fun PlayBoundaryEditorMap(
                 val mpp = GeoUtils.metersPerPixel(cameraCenter.latitude, zoom, tileBasePx)
                 return (meters / mpp).toFloat().coerceAtLeast(1f)
             }
-
-            drawBaseMap(
-                size = size,
-                cameraCenter = cameraCenter,
-                zoom = zoom,
-                tileBasePx = tileBasePx,
-                rotationDeg = activeRotationDeg,
-                tileManager = tileManager,
-                osmTilesEnabled = osmTilesEnabled,
-                isNightMode = isNightMap
-            )
 
             if (isExtractionMode) {
                 val extRadPx = metersToPx(extractionZoneRadiusMeters)
@@ -1469,3 +1504,31 @@ private fun DrawScope.drawBaseMap(
         }
     }
 }
+
+@Composable
+private fun OsmTileBackgroundCanvas(
+    cameraCenter: GeoPoint,
+    zoom: Double,
+    tileBasePx: Double,
+    rotationDeg: Float,
+    tileManager: OsmTileManager,
+    osmTilesEnabled: Boolean,
+    isNightMode: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val tileTick by tileManager.tileUpdateTick.collectAsStateWithLifecycle()
+    Canvas(modifier = modifier) {
+        val _tickTrigger = tileTick
+        drawBaseMap(
+            size = size,
+            cameraCenter = cameraCenter,
+            zoom = zoom,
+            tileBasePx = tileBasePx,
+            rotationDeg = rotationDeg,
+            tileManager = tileManager,
+            osmTilesEnabled = osmTilesEnabled,
+            isNightMode = isNightMode
+        )
+    }
+}
+

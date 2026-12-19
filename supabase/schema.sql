@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS public.matches (
     mode_options JSONB NOT NULL DEFAULT '{}'::jsonb,
     last_captured_player_id TEXT,
     started_at TIMESTAMPTZ,
+    finished_at TIMESTAMPTZ,
     last_ping_wave_at TIMESTAMPTZ,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -80,6 +81,9 @@ CREATE TABLE IF NOT EXISTS public.match_players (
     last_ping_lat DOUBLE PRECISION,
     last_ping_lon DOUBLE PRECISION,
     last_ping_at_sec INTEGER,
+    score_recorded BOOLEAN NOT NULL DEFAULT FALSE,
+    failed_capture_attempts INTEGER NOT NULL DEFAULT 0,
+    last_failed_capture_at TIMESTAMPTZ,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (match_id, player_id)
 );
@@ -94,9 +98,13 @@ ALTER TABLE public.matches ADD COLUMN IF NOT EXISTS storm_min_radius_meters DOUB
 ALTER TABLE public.matches ADD COLUMN IF NOT EXISTS game_mode TEXT NOT NULL DEFAULT 'CLASSIC';
 ALTER TABLE public.matches ADD COLUMN IF NOT EXISTS mode_seed INTEGER NOT NULL DEFAULT 433454;
 ALTER TABLE public.matches ADD COLUMN IF NOT EXISTS mode_options JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE public.matches ADD COLUMN IF NOT EXISTS finished_at TIMESTAMPTZ;
 ALTER TABLE public.match_players ADD COLUMN IF NOT EXISTS avatar_data TEXT;
 ALTER TABLE public.match_players ADD COLUMN IF NOT EXISTS is_ready BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE public.match_players ADD COLUMN IF NOT EXISTS extracted BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.match_players ADD COLUMN IF NOT EXISTS score_recorded BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.match_players ADD COLUMN IF NOT EXISTS failed_capture_attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE public.match_players ADD COLUMN IF NOT EXISTS last_failed_capture_at TIMESTAMPTZ;
 
 CREATE INDEX IF NOT EXISTS idx_match_players_match_role ON public.match_players (match_id, role);
 CREATE INDEX IF NOT EXISTS idx_match_players_match_updated ON public.match_players (match_id, updated_at);
@@ -258,13 +266,15 @@ $$;
 -- RPC Serveur 1 : Mise à jour atomique et bornée des stats globales du joueur
 -- ============================================================================
 DROP FUNCTION IF EXISTS public.record_match_result(UUID, TEXT, UUID, TEXT, TEXT, TEXT, BOOLEAN, INTEGER, DOUBLE PRECISION, INTEGER, INTEGER, INTEGER, INTEGER, DOUBLE PRECISION);
+DROP FUNCTION IF EXISTS public.record_match_result(UUID, TEXT, BOOLEAN, INTEGER, INTEGER, INTEGER);
 CREATE OR REPLACE FUNCTION public.record_match_result(
     p_player_id UUID,
     p_callsign TEXT,
     p_player_won BOOLEAN,
     p_captures_count INTEGER,
     p_evasions_count INTEGER,
-    p_score_earned INTEGER
+    p_score_earned INTEGER,
+    p_match_id UUID DEFAULT NULL
 )
 RETURNS VOID
 LANGUAGE plpgsql
@@ -276,8 +286,25 @@ DECLARE
     v_safe_score INTEGER := LEAST(GREATEST(0, COALESCE(p_score_earned, 0)), 2500);
     v_safe_captures INTEGER := LEAST(GREATEST(0, COALESCE(p_captures_count, 0)), 50);
     v_safe_evasions INTEGER := LEAST(GREATEST(0, COALESCE(p_evasions_count, 0)), 100);
+    v_already_recorded BOOLEAN := FALSE;
 BEGIN
     PERFORM public.assert_actor_matches_auth(p_player_id::text);
+
+    IF p_match_id IS NOT NULL THEN
+        SELECT COALESCE(mp.score_recorded, FALSE) INTO v_already_recorded
+        FROM public.match_players mp
+        WHERE mp.match_id = p_match_id AND mp.player_id = p_player_id::text
+        FOR UPDATE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Participation au match introuvable.' USING ERRCODE = '42501';
+        END IF;
+        IF v_already_recorded THEN
+            RETURN;
+        END IF;
+        UPDATE public.match_players
+        SET score_recorded = TRUE, updated_at = NOW()
+        WHERE match_id = p_match_id AND player_id = p_player_id::text;
+    END IF;
 
     INSERT INTO public.players (id, callsign, total_points, wins, matches_played, captures, evasions, updated_at)
     VALUES (
@@ -609,8 +636,8 @@ BEGIN
         RETURN;
     END IF;
 
-    IF v_match.host_player_id::text <> p_actor_player_id AND p_actor_player_id <> p_target_player_id THEN
-        RAISE EXCEPTION 'Seul l''hôte peut modifier le rôle d''un autre joueur.';
+    IF v_match.host_player_id::text <> p_actor_player_id THEN
+        RAISE EXCEPTION 'Seul l''hôte peut modifier les rôles dans le salon.';
     END IF;
 
     UPDATE public.match_players
@@ -775,11 +802,19 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
+DECLARE
+    v_match public.matches%ROWTYPE;
+    v_elapsed INTEGER := 0;
 BEGIN
     PERFORM public.assert_actor_matches_auth(p_actor_player_id);
 
     IF p_outcome NOT IN ('HUNTERS_WIN', 'RUNNERS_WIN', 'ABORTED') THEN
         RAISE EXCEPTION 'Issue de partie invalide.';
+    END IF;
+
+    SELECT * INTO v_match FROM public.matches WHERE id = p_match_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RETURN;
     END IF;
 
     IF NOT EXISTS (
@@ -789,9 +824,19 @@ BEGIN
         RAISE EXCEPTION 'Seul un participant peut clôturer la partie.';
     END IF;
 
+    IF v_match.started_at IS NOT NULL THEN
+        v_elapsed := GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW() - v_match.started_at)))::INTEGER);
+    END IF;
+
+    IF v_match.host_player_id::text <> p_actor_player_id AND v_elapsed < v_match.duration_seconds THEN
+        RAISE EXCEPTION 'Seul l''hôte peut clôturer la partie avant la fin du chrono.'
+            USING ERRCODE = '42501';
+    END IF;
+
     UPDATE public.matches
     SET status = 'FINISHED',
         outcome = p_outcome,
+        finished_at = COALESCE(finished_at, NOW()),
         updated_at = NOW()
     WHERE id = p_match_id
       AND status IN ('PREPARATION', 'HUNTING');
@@ -840,9 +885,16 @@ BEGIN
     END IF;
 
     SELECT * INTO v_hunter FROM public.match_players
-    WHERE match_id = p_match_id AND player_id = p_hunter_player_id;
+    WHERE match_id = p_match_id AND player_id = p_hunter_player_id
+    FOR UPDATE;
     IF NOT FOUND OR v_hunter.role <> 'HUNTER' THEN
         RETURN jsonb_build_object('ok', false, 'error', 'Seuls les chasseurs peuvent attraper un fuyard.');
+    END IF;
+
+    IF COALESCE(v_hunter.failed_capture_attempts, 0) >= 5
+       AND v_hunter.last_failed_capture_at IS NOT NULL
+       AND v_hunter.last_failed_capture_at > NOW() - INTERVAL '15 seconds' THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'Trop de codes erronés. Patientez 15 secondes avant de réessayer.');
     END IF;
 
     SELECT * INTO v_target FROM public.match_players
@@ -857,8 +909,23 @@ BEGIN
     FOR UPDATE;
 
     IF NOT FOUND THEN
+        UPDATE public.match_players
+        SET failed_capture_attempts = CASE
+                WHEN last_failed_capture_at IS NULL OR last_failed_capture_at <= NOW() - INTERVAL '15 seconds' THEN 1
+                ELSE COALESCE(failed_capture_attempts, 0) + 1
+            END,
+            last_failed_capture_at = NOW(),
+            updated_at = NOW()
+        WHERE match_id = p_match_id AND player_id = p_hunter_player_id;
         RETURN jsonb_build_object('ok', false, 'error', 'Code secret incorrect ou fuyard déjà attrapé/extrait.');
     END IF;
+
+    -- Réinitialise le compteur d'échecs du chasseur après capture réussie
+    UPDATE public.match_players
+    SET failed_capture_attempts = 0,
+        last_failed_capture_at = NULL,
+        updated_at = NOW()
+    WHERE match_id = p_match_id AND player_id = p_hunter_player_id;
 
     IF v_match.captured_becomes_hunter THEN
         UPDATE public.match_players
@@ -896,6 +963,7 @@ BEGIN
         SET status = 'FINISHED',
             outcome = CASE WHEN v_extracted_runners > 0 THEN 'RUNNERS_WIN' ELSE 'HUNTERS_WIN' END,
             last_captured_player_id = v_target.player_id,
+            finished_at = COALESCE(finished_at, NOW()),
             updated_at = NOW()
         WHERE id = p_match_id;
     ELSE
@@ -929,13 +997,31 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
+    v_match public.matches%ROWTYPE;
     v_updated INTEGER;
+    v_min_gap_sec INTEGER;
 BEGIN
-    IF auth.uid() IS NULL OR NOT EXISTS (
-        SELECT 1 FROM public.match_players
-        WHERE match_id = p_match_id AND player_id = auth.uid()::text
-    ) THEN
-        RAISE EXCEPTION 'Accès refusé.' USING ERRCODE = '42501';
+    IF auth.uid() IS NULL THEN
+        RAISE EXCEPTION 'Authentification requise.' USING ERRCODE = '42501';
+    END IF;
+
+    SELECT * INTO v_match FROM public.matches WHERE id = p_match_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RETURN 0;
+    END IF;
+
+    IF v_match.host_player_id <> auth.uid() THEN
+        RAISE EXCEPTION 'Seul l''hôte peut déclencher une vague de pings.' USING ERRCODE = '42501';
+    END IF;
+
+    IF v_match.status <> 'HUNTING' THEN
+        RETURN 0;
+    END IF;
+
+    v_min_gap_sec := GREATEST(1, LEAST(8, COALESCE(v_match.ping_interval_seconds, 30) - 2));
+    IF v_match.last_ping_wave_at IS NOT NULL
+       AND v_match.last_ping_wave_at > NOW() - make_interval(secs => v_min_gap_sec) THEN
+        RETURN 0;
     END IF;
 
     UPDATE public.match_players
@@ -971,12 +1057,23 @@ DECLARE
     v_match public.matches%ROWTYPE;
     v_player public.match_players%ROWTYPE;
     v_remaining_runners INTEGER;
+    v_zones JSONB;
+    v_final_zone JSONB;
+    v_final_lat DOUBLE PRECISION;
+    v_final_lon DOUBLE PRECISION;
+    v_zone_radius DOUBLE PRECISION;
+    v_gps_tol DOUBLE PRECISION;
+    v_dist DOUBLE PRECISION;
 BEGIN
     PERFORM public.assert_actor_matches_auth(p_player_id);
 
     SELECT * INTO v_match FROM public.matches WHERE id = p_match_id FOR UPDATE;
-    IF NOT FOUND OR v_match.status NOT IN ('HUNTING') THEN
+    IF NOT FOUND OR v_match.status <> 'HUNTING' THEN
         RETURN jsonb_build_object('ok', false, 'error', 'La partie n''est pas active.');
+    END IF;
+
+    IF COALESCE(v_match.game_mode, 'CLASSIC') <> 'EXTRACTION' THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'L''extraction est réservée au mode Extraction.');
     END IF;
 
     SELECT * INTO v_player
@@ -985,6 +1082,21 @@ BEGIN
     FOR UPDATE;
     IF NOT FOUND OR v_player.role <> 'RUNNER' OR v_player.captured THEN
         RETURN jsonb_build_object('ok', false, 'error', 'Joueur non éligible à l''extraction.');
+    END IF;
+
+    v_zones := v_match.mode_options->'extraction_zones';
+    IF v_zones IS NOT NULL AND jsonb_typeof(v_zones) = 'array' AND jsonb_array_length(v_zones) > 0 THEN
+        v_final_zone := v_zones -> (jsonb_array_length(v_zones) - 1);
+        v_final_lat := (v_final_zone->>'lat')::DOUBLE PRECISION;
+        v_final_lon := (v_final_zone->>'lon')::DOUBLE PRECISION;
+        v_zone_radius := LEAST(GREATEST(50.0, COALESCE((v_match.mode_options->>'extraction_zone_radius_meters')::DOUBLE PRECISION, v_match.initial_radius_meters)), 500.0);
+        v_gps_tol := LEAST(50.0, GREATEST(0.0, COALESCE(v_player.accuracy_meters::DOUBLE PRECISION, 0.0)));
+        IF v_final_lat IS NOT NULL AND v_final_lon IS NOT NULL THEN
+            v_dist := public.haversine_meters(v_final_lat, v_final_lon, v_player.lat, v_player.lon);
+            IF v_dist > (v_zone_radius + v_gps_tol) THEN
+                RETURN jsonb_build_object('ok', false, 'error', 'Vous devez être dans la zone d''extraction finale.');
+            END IF;
+        END IF;
     END IF;
 
     UPDATE public.match_players
@@ -1005,6 +1117,7 @@ BEGIN
         UPDATE public.matches
         SET status = 'FINISHED',
             outcome = 'RUNNERS_WIN',
+            finished_at = COALESCE(finished_at, NOW()),
             updated_at = NOW()
         WHERE id = p_match_id;
     END IF;
@@ -1088,6 +1201,7 @@ BEGIN
         SET status = 'FINISHED',
             outcome = CASE WHEN v_extracted_runners > 0 THEN 'RUNNERS_WIN' ELSE 'HUNTERS_WIN' END,
             last_captured_player_id = p_player_id,
+            finished_at = COALESCE(finished_at, NOW()),
             updated_at = NOW()
         WHERE id = p_match_id;
     END IF;
@@ -1373,6 +1487,10 @@ DECLARE
     v_match public.matches%ROWTYPE;
     v_agent JSONB;
     v_role TEXT;
+    v_runner RECORD;
+    v_used_codes TEXT[] := ARRAY[]::TEXT[];
+    v_gen_code TEXT;
+    v_attempts INTEGER;
 BEGIN
     IF p_host_player_id IS NOT NULL THEN
         PERFORM public.assert_actor_matches_auth(p_host_player_id::text);
@@ -1405,7 +1523,8 @@ BEGIN
             INSERT INTO public.match_players (
                 match_id, player_id, callsign, avatar_data, role,
                 is_human, is_host, is_ready, secret_code, captured, out_of_zone,
-                lat, lon, bearing_deg, last_ping_lat, last_ping_lon, last_ping_at_sec, updated_at
+                lat, lon, bearing_deg, last_ping_lat, last_ping_lon, last_ping_at_sec,
+                score_recorded, failed_capture_attempts, last_failed_capture_at, updated_at
             ) VALUES (
                 p_match_id,
                 v_agent->>'player_id',
@@ -1415,19 +1534,20 @@ BEGIN
                 TRUE,
                 (v_agent->>'player_id') = v_match.host_player_id::text,
                 TRUE,
-                CASE WHEN v_role = 'RUNNER' THEN LEFT(COALESCE(v_agent->>'secret_code', ''), 4) ELSE '' END,
+                '',
                 FALSE,
                 FALSE,
                 COALESCE((v_agent->>'lat')::DOUBLE PRECISION, v_match.center_lat),
                 COALESCE((v_agent->>'lon')::DOUBLE PRECISION, v_match.center_lon),
                 COALESCE((v_agent->>'bearing_deg')::DOUBLE PRECISION, 0.0),
-                NULL, NULL, NULL, v_now
+                NULL, NULL, NULL,
+                FALSE, 0, NULL, v_now
             )
             ON CONFLICT (match_id, player_id) DO UPDATE SET
                 callsign = EXCLUDED.callsign,
                 avatar_data = COALESCE(EXCLUDED.avatar_data, public.match_players.avatar_data),
                 role = EXCLUDED.role,
-                secret_code = EXCLUDED.secret_code,
+                secret_code = '',
                 captured = FALSE,
                 extracted = FALSE,
                 out_of_zone = FALSE,
@@ -1437,6 +1557,9 @@ BEGIN
                 last_ping_lat = NULL,
                 last_ping_lon = NULL,
                 last_ping_at_sec = NULL,
+                score_recorded = FALSE,
+                failed_capture_attempts = 0,
+                last_failed_capture_at = NULL,
                 updated_at = v_now;
         END LOOP;
     ELSE
@@ -1444,18 +1567,41 @@ BEGIN
         SET captured = FALSE,
             extracted = FALSE,
             out_of_zone = FALSE,
+            secret_code = '',
             last_ping_lat = NULL,
             last_ping_lon = NULL,
             last_ping_at_sec = NULL,
+            score_recorded = FALSE,
+            failed_capture_attempts = 0,
+            last_failed_capture_at = NULL,
             updated_at = v_now
         WHERE match_id = p_match_id;
     END IF;
+
+    -- Génération côté serveur de codes secrets uniques à 4 chiffres pour chaque fuyard
+    FOR v_runner IN
+        SELECT player_id FROM public.match_players
+        WHERE match_id = p_match_id AND role = 'RUNNER'
+        ORDER BY player_id
+    LOOP
+        v_attempts := 0;
+        LOOP
+            v_gen_code := LPAD((1000 + FLOOR(RANDOM() * 9000)::INTEGER)::TEXT, 4, '0');
+            v_attempts := v_attempts + 1;
+            EXIT WHEN NOT (v_gen_code = ANY(v_used_codes)) OR v_attempts > 100;
+        END LOOP;
+        v_used_codes := array_append(v_used_codes, v_gen_code);
+        UPDATE public.match_players
+        SET secret_code = v_gen_code, updated_at = v_now
+        WHERE match_id = p_match_id AND player_id = v_runner.player_id;
+    END LOOP;
 
     UPDATE public.matches
     SET status = p_status,
         outcome = NULL,
         last_captured_player_id = NULL,
         started_at = v_now,
+        finished_at = NULL,
         last_ping_wave_at = v_now,
         arena_name = COALESCE(NULLIF(TRIM(p_match_config->>'arena_name'), ''), arena_name),
         center_lat = COALESCE((p_match_config->>'center_lat')::DOUBLE PRECISION, center_lat),
@@ -1530,6 +1676,9 @@ BEGIN
         last_ping_lat = NULL,
         last_ping_lon = NULL,
         last_ping_at_sec = NULL,
+        score_recorded = FALSE,
+        failed_capture_attempts = 0,
+        last_failed_capture_at = NULL,
         updated_at = NOW()
     WHERE match_id = p_match_id;
 
@@ -1538,6 +1687,7 @@ BEGIN
         outcome = NULL,
         last_captured_player_id = NULL,
         started_at = NULL,
+        finished_at = NULL,
         last_ping_wave_at = NULL,
         updated_at = NOW()
     WHERE id = p_match_id;
@@ -1586,7 +1736,7 @@ BEGIN
     IF v_match.status IN ('PREPARATION', 'HUNTING') THEN
         IF v_match.host_player_id::text = p_player_id THEN
             UPDATE public.matches
-            SET status = 'FINISHED', outcome = 'ABORTED', updated_at = NOW()
+            SET status = 'FINISHED', outcome = 'ABORTED', finished_at = COALESCE(finished_at, NOW()), updated_at = NOW()
             WHERE id = p_match_id;
             RETURN jsonb_build_object('ok', true, 'finished', true, 'closed', false, 'outcome', 'ABORTED');
         END IF;
@@ -1607,6 +1757,7 @@ BEGIN
             UPDATE public.matches
             SET status = 'FINISHED',
                 outcome = CASE WHEN v_extracted > 0 THEN 'RUNNERS_WIN' ELSE 'HUNTERS_WIN' END,
+                finished_at = COALESCE(finished_at, NOW()),
                 updated_at = NOW()
             WHERE id = p_match_id;
             RETURN jsonb_build_object(
@@ -1617,7 +1768,7 @@ BEGIN
             );
         ELSIF v_hunters = 0 THEN
             UPDATE public.matches
-            SET status = 'FINISHED', outcome = 'RUNNERS_WIN', updated_at = NOW()
+            SET status = 'FINISHED', outcome = 'RUNNERS_WIN', finished_at = COALESCE(finished_at, NOW()), updated_at = NOW()
             WHERE id = p_match_id;
             RETURN jsonb_build_object('ok', true, 'finished', true, 'closed', false, 'outcome', 'RUNNERS_WIN');
         END IF;
@@ -1668,8 +1819,8 @@ BEGIN
         RETURN jsonb_build_object('found', false, 'closed', true);
     END IF;
 
-    IF v_match.started_at IS NOT NULL AND v_match.status IN ('PREPARATION', 'HUNTING', 'FINISHED') THEN
-        v_elapsed := GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (NOW() - v_match.started_at)))::INTEGER);
+    IF v_match.started_at IS NOT NULL AND v_match.status IN ('PREPARATION', 'HUNTING', 'FINISHED', 'ABORTED') THEN
+        v_elapsed := GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (COALESCE(v_match.finished_at, NOW()) - v_match.started_at)))::INTEGER);
         IF v_match.status = 'HUNTING' AND COALESCE(v_match.game_mode, 'CLASSIC') = 'GRAND_HUNT' THEN
             v_final_live_sec := GREATEST(60, COALESCE((v_match.mode_options->>'grand_hunt_final_live_seconds')::INTEGER, 300));
             v_is_grand_hunt_final_live := (v_match.duration_seconds - v_elapsed) <= v_final_live_sec;
@@ -1831,7 +1982,7 @@ BEGIN
 
     SELECT COUNT(*) INTO v_admin_count FROM public.app_admins;
     SELECT
-        COUNT(*) FILTER (WHERE status <> 'FINISHED'),
+        COUNT(*) FILTER (WHERE status IN ('LOBBY', 'PREPARATION', 'HUNTING')),
         COUNT(*)
     INTO v_active_matches, v_total_matches
     FROM public.matches;
@@ -1883,8 +2034,8 @@ BEGIN
             'total_points', COALESCE(p.total_points, 0),
             'matches_played', COALESCE(p.matches_played, 0),
             'wins', COALESCE(p.wins, 0),
-            'total_captures', COALESCE(p.total_captures, 0),
-            'total_escapes', COALESCE(p.total_escapes, 0),
+            'total_captures', COALESCE(p.captures, 0),
+            'total_escapes', COALESCE(p.evasions, 0),
             'created_at', COALESCE(u.created_at, NOW()),
             'last_sign_in_at', u.last_sign_in_at
         ) AS item
@@ -2016,7 +2167,7 @@ BEGIN
     );
 
     INSERT INTO public.players (
-        id, callsign, total_points, matches_played, wins, total_captures, total_escapes, updated_at
+        id, callsign, total_points, matches_played, wins, captures, evasions, updated_at
     ) VALUES (
         v_new_uid, v_callsign, 0, 0, 0, 0, 0, v_now
     ) ON CONFLICT (id) DO UPDATE SET
@@ -2051,12 +2202,15 @@ SET search_path = public, auth, extensions
 AS $$
 DECLARE
     v_admin_uid UUID;
+    v_actor_role TEXT;
+    v_target_admin_role TEXT;
     v_callsign TEXT := LEFT(NULLIF(TRIM(COALESCE(p_callsign, '')), ''), 24);
     v_target_email TEXT;
     v_target_anon BOOLEAN := TRUE;
 BEGIN
     v_admin_uid := public.assert_is_admin();
 
+    SELECT role INTO v_actor_role FROM public.app_admins WHERE user_id = v_admin_uid LIMIT 1;
     SELECT LOWER(email), COALESCE(is_anonymous, email IS NULL)
     INTO v_target_email, v_target_anon
     FROM auth.users
@@ -2066,12 +2220,21 @@ BEGIN
         RAISE EXCEPTION 'Utilisateur introuvable.' USING ERRCODE = 'P0002';
     END IF;
 
+    SELECT role INTO v_target_admin_role
+    FROM public.app_admins
+    WHERE user_id = p_target_user_id OR (v_target_email IS NOT NULL AND LOWER(email) = v_target_email)
+    LIMIT 1;
+
+    IF v_target_admin_role = 'super_admin' AND COALESCE(v_actor_role, 'admin') <> 'super_admin' THEN
+        RAISE EXCEPTION 'Seul un super_admin peut modifier un compte super_admin.' USING ERRCODE = '42501';
+    END IF;
+
     IF v_callsign IS NULL THEN
         v_callsign := 'Joueur';
     END IF;
 
     INSERT INTO public.players (
-        id, callsign, total_points, matches_played, wins, total_captures, total_escapes, updated_at
+        id, callsign, total_points, matches_played, wins, captures, evasions, updated_at
     ) VALUES (
         p_target_user_id,
         v_callsign,
@@ -2087,8 +2250,8 @@ BEGIN
         total_points = EXCLUDED.total_points,
         matches_played = EXCLUDED.matches_played,
         wins = EXCLUDED.wins,
-        total_captures = EXCLUDED.total_captures,
-        total_escapes = EXCLUDED.total_escapes,
+        captures = EXCLUDED.captures,
+        evasions = EXCLUDED.evasions,
         updated_at = NOW();
 
     UPDATE auth.users
@@ -2138,6 +2301,9 @@ SET search_path = public, auth
 AS $$
 DECLARE
     v_admin_uid UUID;
+    v_actor_role TEXT;
+    v_target_email TEXT;
+    v_target_admin_role TEXT;
     v_match_id UUID;
 BEGIN
     v_admin_uid := public.assert_is_admin();
@@ -2148,6 +2314,17 @@ BEGIN
 
     IF p_target_user_id = v_admin_uid THEN
         RAISE EXCEPTION 'Impossible de supprimer votre propre compte administrateur.' USING ERRCODE = '42501';
+    END IF;
+
+    SELECT role INTO v_actor_role FROM public.app_admins WHERE user_id = v_admin_uid LIMIT 1;
+    SELECT LOWER(email) INTO v_target_email FROM auth.users WHERE id = p_target_user_id;
+    SELECT role INTO v_target_admin_role
+    FROM public.app_admins
+    WHERE user_id = p_target_user_id OR (v_target_email IS NOT NULL AND LOWER(email) = v_target_email)
+    LIMIT 1;
+
+    IF v_target_admin_role = 'super_admin' AND COALESCE(v_actor_role, 'admin') <> 'super_admin' THEN
+        RAISE EXCEPTION 'Seul un super_admin peut supprimer un compte super_admin.' USING ERRCODE = '42501';
     END IF;
 
     FOR v_match_id IN
@@ -2165,7 +2342,8 @@ BEGIN
 
     DELETE FROM public.match_players WHERE player_id = p_target_user_id::text;
     DELETE FROM public.matches WHERE host_player_id = p_target_user_id;
-    DELETE FROM public.app_admins WHERE user_id = p_target_user_id;
+    DELETE FROM public.app_admins
+    WHERE user_id = p_target_user_id OR (v_target_email IS NOT NULL AND LOWER(email) = v_target_email);
     DELETE FROM public.players WHERE id = p_target_user_id;
     DELETE FROM auth.identities WHERE user_id = p_target_user_id;
     DELETE FROM auth.users WHERE id = p_target_user_id;
@@ -2241,6 +2419,7 @@ BEGIN
         UPDATE public.matches
         SET status = 'FINISHED',
             outcome = COALESCE(outcome, 'ABORTED'),
+            finished_at = COALESCE(finished_at, NOW()),
             updated_at = NOW()
         WHERE id = p_match_id;
     END IF;
@@ -2388,7 +2567,8 @@ DROP POLICY IF EXISTS "app_releases_public_read" ON public.app_releases;
 
 -- Lecture contrôlée : app_releases public (MAJ avant connexion), jeu réservé aux comptes authentifiés
 CREATE POLICY "players_public_read" ON public.players FOR SELECT TO authenticated USING (true);
-CREATE POLICY "matches_public_read" ON public.matches FOR SELECT TO authenticated USING (true);
+CREATE POLICY "matches_public_read" ON public.matches FOR SELECT TO authenticated
+    USING (EXISTS (SELECT 1 FROM public.match_players mp WHERE mp.match_id = matches.id AND mp.player_id = auth.uid()::text));
 CREATE POLICY "app_releases_public_read" ON public.app_releases FOR SELECT TO anon, authenticated USING (true);
 -- Aucune politique ouverte sur public.match_players ni public.app_admins : accès exclusif via RPC SECURITY DEFINER !
 

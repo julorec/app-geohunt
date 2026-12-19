@@ -25,10 +25,10 @@ data class SupabaseCredentials(
     val realtimeWebSocketUrl: String
         get() {
             val trimmed = url.trimEnd('/')
-            val wsSchemeUrl = when {
-                trimmed.startsWith("https://") -> "wss://${trimmed.removePrefix("https://")}"
-                trimmed.startsWith("http://") -> "ws://${trimmed.removePrefix("http://")}"
-                else -> "wss://$trimmed"
+            val wsSchemeUrl = if (trimmed.startsWith("https://")) {
+                "wss://${trimmed.removePrefix("https://")}"
+            } else {
+                throw IllegalArgumentException("URL Supabase invalide : HTTPS requis.")
             }
             return "$wsSchemeUrl/realtime/v1/websocket?apikey=$anonKey&vsn=1.0.0"
         }
@@ -52,7 +52,7 @@ data class SupabaseCredentials(
             if (cleanUrl.isBlank() || cleanKey.isBlank()) return false
             if (cleanUrl.contains("YOUR_PROJECT_REF", ignoreCase = true)) return false
             if (cleanKey.contains("YOUR_SUPABASE_ANON_KEY", ignoreCase = true)) return false
-            return (cleanUrl.startsWith("https://") || cleanUrl.startsWith("http://")) && cleanKey.length >= 16
+            return cleanUrl.startsWith("https://") && cleanKey.length >= 16
         }
 
         fun fromBuildConfig(): SupabaseCredentials {

@@ -19,7 +19,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,6 +32,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.ElevatedSlate
 import com.example.ui.theme.ObsidianBg
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import kotlin.math.min
 
@@ -53,8 +56,18 @@ object AvatarCodec {
                     }
                 }
             } else {
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 context.contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream)
+                    BitmapFactory.decodeStream(stream, null, boundsOpts)
+                }
+                val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
+                var sampleSize = 1
+                while (maxDim / (sampleSize * 2) >= 256) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, decodeOpts)
                 } ?: return@runCatching null
             }
 
@@ -85,6 +98,12 @@ object AvatarCodec {
         }.getOrNull()
     }
 
+    fun getCachedBitmap(avatarData: String?): ImageBitmap? {
+        if (avatarData.isNullOrBlank()) return null
+        val cacheKey = "${avatarData.length}_${avatarData.hashCode()}"
+        return bitmapCache.get(cacheKey)
+    }
+
     fun decodeBase64Bitmap(avatarData: String?): ImageBitmap? {
         if (avatarData.isNullOrBlank()) return null
         val cacheKey = "${avatarData.length}_${avatarData.hashCode()}"
@@ -111,7 +130,23 @@ fun PlayerAvatarCircle(
     borderWidth: Dp = 2.dp,
     modifier: Modifier = Modifier
 ) {
-    val imageBitmap = remember(avatarData) { AvatarCodec.decodeBase64Bitmap(avatarData) }
+    val imageBitmap by produceState(
+        initialValue = AvatarCodec.getCachedBitmap(avatarData),
+        key1 = avatarData
+    ) {
+        if (avatarData.isNullOrBlank()) {
+            value = null
+            return@produceState
+        }
+        val cached = AvatarCodec.getCachedBitmap(avatarData)
+        if (cached != null) {
+            value = cached
+            return@produceState
+        }
+        value = withContext(Dispatchers.Default) {
+            AvatarCodec.decodeBase64Bitmap(avatarData)
+        }
+    }
     Box(
         modifier = modifier
             .size(size)
@@ -120,9 +155,10 @@ fun PlayerAvatarCircle(
             .border(borderWidth, borderColor, CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        if (imageBitmap != null) {
+        val bmp = imageBitmap
+        if (bmp != null) {
             Image(
-                bitmap = imageBitmap,
+                bitmap = bmp,
                 contentDescription = "Photo de $callsign",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().clip(CircleShape)

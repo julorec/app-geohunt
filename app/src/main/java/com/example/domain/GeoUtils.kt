@@ -115,9 +115,14 @@ object GeoUtils {
 
     fun formatDuration(totalSeconds: Int): String {
         val clamped = totalSeconds.coerceAtLeast(0)
-        val mins = clamped / 60
+        val hours = clamped / 3600
+        val mins = (clamped % 3600) / 60
         val secs = clamped % 60
-        return String.format(Locale.US, "%02d:%02d", mins, secs)
+        return if (hours > 0) {
+            String.format(Locale.US, "%02d:%02d:%02d", hours, mins, secs)
+        } else {
+            String.format(Locale.US, "%02d:%02d", mins, secs)
+        }
     }
 
     fun formatCardinal(degrees: Double): String {

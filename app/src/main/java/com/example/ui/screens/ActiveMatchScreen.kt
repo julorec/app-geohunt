@@ -48,17 +48,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -128,82 +132,30 @@ fun ActiveMatchScreen(
                 onQuit = { showQuitScreen = true }
             )
         } else if (state.phase != MatchPhase.FINISHED) {
-            val compassHeadingDeg by compassHeadingFlow.collectAsStateWithLifecycle()
-            TacticalMatchMap(
+            val density = LocalDensity.current
+            var bottomBannerHeightPx by remember { mutableIntStateOf(0) }
+            val bottomControlsPadding = remember(bottomBannerHeightPx, density) {
+                if (bottomBannerHeightPx <= 0) {
+                    108.dp
+                } else {
+                    (with(density) { bottomBannerHeightPx.toDp() } + 16.dp).coerceAtLeast(108.dp)
+                }
+            }
+
+            CompassDrivenTacticalMap(
                 matchState = state,
                 tileManager = tileManager,
                 osmTilesEnabled = osmTilesEnabled,
-                compassHeadingDeg = compassHeadingDeg,
+                compassHeadingFlow = compassHeadingFlow,
                 gpsAccuracyMeters = liveGps?.accuracyMeters,
+                bottomControlsPadding = bottomControlsPadding,
                 modifier = Modifier.fillMaxSize()
             )
 
-            val (outOfZoneDistMeters, returnBearingRelDeg) = remember(
-                human?.position,
-                human?.outOfZone,
-                human?.role,
-                human?.extracted,
-                state.config.boundaryMode,
-                state.activeZoneCenter,
-                state.currentZoneRadiusMeters,
-                state.config.boundaryPolygon,
-                compassHeadingDeg
-            ) {
-                if (human != null && human.role == PlayerRole.RUNNER && !human.captured && !human.extracted && human.outOfZone) {
-                    when (state.config.boundaryMode) {
-                        PlayBoundaryMode.CIRCLE -> {
-                            val distFromCenter = GeoUtils.distanceMeters(human.position, state.activeZoneCenter)
-                            val outside = (distFromCenter - state.currentZoneRadiusMeters).coerceAtLeast(0.0)
-                            val bearingToZone = GeoUtils.bearingDegrees(human.position, state.activeZoneCenter)
-                            val rel = (((bearingToZone - compassHeadingDeg) % 360.0) + 360.0) % 360.0
-                            outside to rel.toFloat()
-                        }
-                        PlayBoundaryMode.POLYGON -> {
-                            val poly = state.config.boundaryPolygon
-                            if (poly.size >= 3) {
-                                val outside = GeoUtils.distanceToPolygonBoundaryMeters(human.position, poly)
-                                    .takeIf { it.isFinite() } ?: 0.0
-                                val centroid = GeoUtils.polygonCentroid(poly)
-                                val bearingToZone = GeoUtils.bearingDegrees(human.position, centroid)
-                                val rel = (((bearingToZone - compassHeadingDeg) % 360.0) + 360.0) % 360.0
-                                outside to rel.toFloat()
-                            } else {
-                                null to null
-                            }
-                        }
-                        PlayBoundaryMode.NONE -> null to null
-                    }
-                } else {
-                    null to null
-                }
-            }
-
-            val (nextExtDistMeters, nextExtBearingRelDeg) = remember(
-                human?.position,
-                state.extractionState?.nextZoneCenter,
-                state.extractionState?.zoneRadiusMeters,
-                compassHeadingDeg
-            ) {
-                val targetCenter = state.extractionState?.nextZoneCenter
-                if (human != null && targetCenter != null) {
-                    val distToCenter = GeoUtils.distanceMeters(human.position, targetCenter)
-                    val radius = state.extractionState?.zoneRadiusMeters ?: 120.0
-                    val distToEdge = (distToCenter - radius).coerceAtLeast(0.0)
-                    val bearing = GeoUtils.bearingDegrees(human.position, targetCenter)
-                    val rel = (((bearing - compassHeadingDeg) % 360.0) + 360.0) % 360.0
-                    distToEdge to rel.toFloat()
-                } else {
-                    null to null
-                }
-            }
-
-            TopTacticalHud(
+            CompassDrivenTopHud(
                 state = state,
+                compassHeadingFlow = compassHeadingFlow,
                 onQuit = { showQuitScreen = true },
-                outOfZoneDistanceMeters = outOfZoneDistMeters,
-                returnBearingRelativeDeg = returnBearingRelDeg,
-                nextExtractionZoneDistanceMeters = nextExtDistMeters,
-                nextExtractionZoneBearingRelativeDeg = nextExtBearingRelDeg,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
@@ -222,6 +174,11 @@ fun ActiveMatchScreen(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .onSizeChanged { size ->
+                        if (size.height != bottomBannerHeightPx) {
+                            bottomBannerHeightPx = size.height
+                        }
+                    }
             )
 
             val showBigBrotherOutOfZone = human?.role == PlayerRole.RUNNER &&
@@ -871,3 +828,104 @@ private fun HunterHeadStartOverlay(
     }
 }
 
+@Composable
+private fun CompassDrivenTacticalMap(
+    matchState: LiveMatchState,
+    tileManager: OsmTileManager,
+    osmTilesEnabled: Boolean,
+    compassHeadingFlow: StateFlow<Double>,
+    gpsAccuracyMeters: Float?,
+    bottomControlsPadding: Dp,
+    modifier: Modifier = Modifier
+) {
+    val compassHeadingDeg by compassHeadingFlow.collectAsStateWithLifecycle()
+    TacticalMatchMap(
+        matchState = matchState,
+        tileManager = tileManager,
+        osmTilesEnabled = osmTilesEnabled,
+        compassHeadingDeg = compassHeadingDeg,
+        gpsAccuracyMeters = gpsAccuracyMeters,
+        bottomControlsPadding = bottomControlsPadding,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun CompassDrivenTopHud(
+    state: LiveMatchState,
+    compassHeadingFlow: StateFlow<Double>,
+    onQuit: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val compassHeadingDeg by compassHeadingFlow.collectAsStateWithLifecycle()
+    val human = state.humanAgent
+
+    val (outOfZoneDistMeters, returnBearingRelDeg) = remember(
+        human?.position,
+        human?.outOfZone,
+        human?.role,
+        human?.extracted,
+        state.config.boundaryMode,
+        state.activeZoneCenter,
+        state.currentZoneRadiusMeters,
+        state.config.boundaryPolygon,
+        compassHeadingDeg
+    ) {
+        if (human != null && human.role == PlayerRole.RUNNER && !human.captured && !human.extracted && human.outOfZone) {
+            when (state.config.boundaryMode) {
+                PlayBoundaryMode.CIRCLE -> {
+                    val distFromCenter = GeoUtils.distanceMeters(human.position, state.activeZoneCenter)
+                    val outside = (distFromCenter - state.currentZoneRadiusMeters).coerceAtLeast(0.0)
+                    val bearingToZone = GeoUtils.bearingDegrees(human.position, state.activeZoneCenter)
+                    val rel = (((bearingToZone - compassHeadingDeg) % 360.0) + 360.0) % 360.0
+                    outside to rel.toFloat()
+                }
+                PlayBoundaryMode.POLYGON -> {
+                    val poly = state.config.boundaryPolygon
+                    if (poly.size >= 3) {
+                        val outside = GeoUtils.distanceToPolygonBoundaryMeters(human.position, poly)
+                            .takeIf { it.isFinite() } ?: 0.0
+                        val centroid = GeoUtils.polygonCentroid(poly)
+                        val bearingToZone = GeoUtils.bearingDegrees(human.position, centroid)
+                        val rel = (((bearingToZone - compassHeadingDeg) % 360.0) + 360.0) % 360.0
+                        outside to rel.toFloat()
+                    } else {
+                        null to null
+                    }
+                }
+                PlayBoundaryMode.NONE -> null to null
+            }
+        } else {
+            null to null
+        }
+    }
+
+    val (nextExtDistMeters, nextExtBearingRelDeg) = remember(
+        human?.position,
+        state.extractionState?.nextZoneCenter,
+        state.extractionState?.zoneRadiusMeters,
+        compassHeadingDeg
+    ) {
+        val targetCenter = state.extractionState?.nextZoneCenter
+        if (human != null && targetCenter != null) {
+            val distToCenter = GeoUtils.distanceMeters(human.position, targetCenter)
+            val radius = state.extractionState?.zoneRadiusMeters ?: 120.0
+            val distToEdge = (distToCenter - radius).coerceAtLeast(0.0)
+            val bearing = GeoUtils.bearingDegrees(human.position, targetCenter)
+            val rel = (((bearing - compassHeadingDeg) % 360.0) + 360.0) % 360.0
+            distToEdge to rel.toFloat()
+        } else {
+            null to null
+        }
+    }
+
+    TopTacticalHud(
+        state = state,
+        onQuit = onQuit,
+        outOfZoneDistanceMeters = outOfZoneDistMeters,
+        returnBearingRelativeDeg = returnBearingRelDeg,
+        nextExtractionZoneDistanceMeters = nextExtDistMeters,
+        nextExtractionZoneBearingRelativeDeg = nextExtBearingRelDeg,
+        modifier = modifier
+    )
+}

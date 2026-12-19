@@ -283,7 +283,15 @@ class SupabaseAuthService(
         }
         if (combinedResult.isSuccess) return combinedResult
 
-        // Fallback si Supabase exige la confirmation d'email avant de définir le mot de passe
+        val errMsg = combinedResult.exceptionOrNull()?.message.orEmpty().lowercase()
+        val requiresEmailFirst = errMsg.contains("confirm") ||
+            errMsg.contains("verified") ||
+            errMsg.contains("email") && errMsg.contains("mot de passe")
+        if (!requiresEmailFirst) {
+            return combinedResult
+        }
+
+        // Fallback uniquement si Supabase exige la confirmation d'email avant de définir le mot de passe
         val emailOnlyPayload = JSONObject().apply {
             put("email", normalizedEmail)
         }.toString()
@@ -292,8 +300,9 @@ class SupabaseAuthService(
             .build()
 
         return execute(emailOnlyReq).mapCatching { body ->
-            parseUserInfo(JSONObject(body))
+            val info = parseUserInfo(JSONObject(body))
                 ?: throw IllegalStateException("Envoi de l'email de confirmation incomplet.")
+            info.copy(pendingEmail = info.pendingEmail ?: normalizedEmail)
         }
     }
 

@@ -89,7 +89,8 @@ object SupabaseCodec {
     fun encodeRecordMatchRpc(
         playerId: String,
         callsign: String,
-        entry: MatchHistoryEntity
+        entry: MatchHistoryEntity,
+        matchId: String? = null
     ): JSONObject {
         return JSONObject().apply {
             put("p_player_id", playerId)
@@ -98,6 +99,9 @@ object SupabaseCodec {
             put("p_captures_count", entry.capturesCount)
             put("p_evasions_count", entry.evasionsCount)
             put("p_score_earned", entry.scoreEarned)
+            if (!matchId.isNullOrBlank()) {
+                put("p_match_id", matchId)
+            }
         }
     }
 

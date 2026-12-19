@@ -60,8 +60,10 @@ import com.example.hardware.GpsReading
 import com.example.hardware.HapticManager
 import com.example.hardware.LocationTracker
 import com.example.hardware.MatchAlertNotifier
+import com.example.hardware.MatchLocationForegroundService
 import com.example.hardware.OsmTileManager
 import com.example.ui.components.AvatarCodec
+import java.io.File
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CoroutineScope
@@ -98,7 +100,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
 
     private val supabaseService = SupabaseService(
         accessTokenProvider = { currentAuthSession?.accessToken },
-        refreshAccessToken = { refreshAccessTokenIfPossible() }
+        refreshAccessToken = { force -> refreshAccessTokenIfPossible(forceRefresh = force) }
     )
 
     val isSupabaseConfigured: Boolean
@@ -109,7 +111,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     private val hapticManager = HapticManager(application)
     private val alertNotifier = MatchAlertNotifier(application)
     private val overpassZoneGenerator = OverpassZoneGenerator()
-    val tileManager = OsmTileManager()
+    val tileManager = OsmTileManager(cacheDir = File(application.cacheDir, "osm_tiles"))
 
     private val engine = ManhuntEngine()
     private var tickJob: Job? = null
@@ -119,6 +121,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     private var remoteMatchSyncJob: Job? = null
     private var realtimeEventJob: Job? = null
     private var extractionZoneGenJob: Job? = null
+    private var adminSearchJob: Job? = null
     @Volatile
     private var realtimeSocket: SupabaseRealtimeSocket? = null
 
@@ -147,6 +150,8 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     private var lastExtractionPenaltyPhaseSent: Int = -1
     @Volatile
     private var extractionCompleteSent: Boolean = false
+    @Volatile
+    private var lastHostPingWaveTriggeredAtSec: Int = 0
 
     // Bandwidth optimization caches & single-flight guards
     private val cachedAvatarsByPlayerId = ConcurrentHashMap<String, String>()
@@ -294,15 +299,16 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         onSessionEstablished(activeSession)
     }
 
-    private suspend fun refreshAccessTokenIfPossible(): String? = tokenRefreshMutex.withLock {
+    private suspend fun refreshAccessTokenIfPossible(forceRefresh: Boolean = false): String? = tokenRefreshMutex.withLock {
         val existing = currentAuthSession ?: authSessionStore.loadSession() ?: return null
-        if (!existing.isExpired(leewaySec = 30L)) {
+        if (!forceRefresh && !existing.isExpired(leewaySec = 30L)) {
             return existing.accessToken
         }
         val refreshed = authService.refreshSession(existing.refreshToken).getOrNull()
         if (refreshed != null) {
             currentAuthSession = refreshed
             authSessionStore.saveSession(refreshed)
+            realtimeSocket?.sendAccessToken(refreshed.accessToken)
             if (_authState.value is AuthState.Authenticated) {
                 _authState.value = AuthState.Authenticated(refreshed)
             }
@@ -748,9 +754,9 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
             _authBusy.value = true
             try {
                 if (_liveMatch.value != null) {
-                    abortMatch()
+                    abortMatchAwait()
                 } else if (activeRemoteMatchId != null) {
-                    leaveSalon()
+                    leaveSalonAwait()
                 }
                 val token = currentAuthSession?.accessToken
                 if (!token.isNullOrBlank()) {
@@ -799,9 +805,9 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                 }
 
                 if (_liveMatch.value != null) {
-                    abortMatch()
+                    abortMatchAwait()
                 } else if (activeRemoteMatchId != null) {
-                    leaveSalon()
+                    leaveSalonAwait()
                 }
 
                 supabaseService.deleteMyAccount().onSuccess {
@@ -973,7 +979,8 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
 
     fun adminSearchUsers(searchQuery: String) {
         if (!_isAdmin.value) return
-        viewModelScope.launch(Dispatchers.IO) {
+        adminSearchJob?.cancel()
+        adminSearchJob = viewModelScope.launch(Dispatchers.IO) {
             _adminBusy.value = true
             _adminError.value = null
             try {
@@ -1264,6 +1271,9 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         _isSystemGpsEnabled.value = locationTracker.isSystemLocationEnabled()
         if (_hasLocationPermission.value && _isSystemGpsEnabled.value && (isAppInForeground || _liveMatch.value != null)) {
             startGpsUpdates(highAccuracy = _liveMatch.value != null)
+        } else if (!_hasLocationPermission.value || !_isSystemGpsEnabled.value) {
+            gpsJob?.cancel()
+            gpsJob = null
         }
     }
 
@@ -1276,6 +1286,19 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
             }
         } else {
             refreshGpsStatus()
+            val matchId = activeRemoteMatchId
+            if (matchId != null && supabaseService.isConfigured) {
+                if (!isRealtimeConnected.get()) {
+                    startRealtimeAndLobbyWatcher(matchId, _lobbyConfig.value.sessionCode)
+                }
+                viewModelScope.launch(Dispatchers.IO) {
+                    if (_liveMatch.value == null) {
+                        refreshLobbyFromServer(matchId)
+                    } else {
+                        syncActiveRemotePlayersOnce(matchId, force = true)
+                    }
+                }
+            }
         }
     }
 
@@ -1428,6 +1451,22 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         } else {
             socketToNotify?.close()
         }
+    }
+
+    private suspend fun leaveSalonAwait() {
+        val matchIdToLeave = activeRemoteMatchId
+        val socketToNotify = realtimeSocket
+        val playerId = myPlayerId
+        realtimeSocket = null
+        closeRealtimeAndLobbySync()
+        if (matchIdToLeave != null && playerId.isNotBlank() && supabaseService.isConfigured) {
+            runCatching {
+                supabaseService.leaveLobbyAndTransferHost(matchIdToLeave, playerId)
+                socketToNotify?.sendBroadcast("lobby_updated")
+                delay(120L)
+            }
+        }
+        socketToNotify?.close()
     }
 
     fun toggleMyReadyState() {
@@ -2359,6 +2398,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         lastActiveSyncCompletedMs = 0L
         lastExtractionPenaltyPhaseSent = -1
         extractionCompleteSent = false
+        lastHostPingWaveTriggeredAtSec = 0
 
         val prefs = preferences.value
         val gpsCenter = _liveGps.value?.point
@@ -2396,6 +2436,11 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         _liveMatch.value = initial
+        MatchLocationForegroundService.start(
+            getApplication(),
+            title = "Traque GPS active",
+            body = "Partie ${initial.config.sessionCode} · Suivi de position actif."
+        )
         val (initHighAcc, initIntervalMs) = desiredGpsProfile(initial)
         startGpsUpdates(highAccuracy = initHighAcc, intervalMsOverride = initIntervalMs)
         handleOutOfZoneAlertTransition(initial)
@@ -2433,6 +2478,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                 delay(1000L)
                 var prevPhase: MatchPhase? = null
                 var prevPingSec: Int? = null
+                var prevPingWaveSec = 0
                 var prevCaptures = 0
                 var tickedState: LiveMatchState? = null
 
@@ -2442,8 +2488,13 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                     } else {
                         prevPhase = current.phase
                         prevPingSec = current.pings.firstOrNull { !it.isOutOfZoneAlert }?.emittedAtSecond
+                        prevPingWaveSec = current.lastPingWaveTriggeredAtSec
                         prevCaptures = current.humanCapturesCount
-                        val next = engine.tick(current, remoteGuestMode = isRemoteGuest)
+                        val next = engine.tick(
+                            current,
+                            remoteGuestMode = isRemoteGuest,
+                            multiplayerAuthoritative = true
+                        )
                         tickedState = next
                         next
                     }
@@ -2467,18 +2518,34 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                         !human.captured &&
                         !human.extracted
 
-                    if (ext != null && ext.justLockedTransition && ext.lockedPhaseIndex != lastExtractionPenaltyPhaseSent) {
+                    if (ext != null &&
+                        ext.subPhase == ExtractionSubPhase.HOLDING_PINGS &&
+                        ext.currentPhaseIndex > 0 &&
+                        ext.currentPhaseIndex > lastExtractionPenaltyPhaseSent
+                    ) {
                         if (isActiveHumanRunner && human != null) {
                             val insideNew = GeoUtils.distanceMeters(ext.activeZoneCenter, human.position) <= ext.zoneRadiusMeters + humanTol
+                            val penaltyPhaseIndex = ext.currentPhaseIndex
                             if (!insideNew) {
-                                lastExtractionPenaltyPhaseSent = ext.lockedPhaseIndex
-                                hapticManager.pulseDanger(preferences.value.hapticsEnabled)
-                                _liveMatch.update { st -> st?.let { engine.applyLocalExtractionPenalty(it) } }
+                                lastExtractionPenaltyPhaseSent = penaltyPhaseIndex
                                 viewModelScope.launch(Dispatchers.IO) {
                                     supabaseService.applyExtractionPhasePenalty(remoteMatchId, myPlayerId)
-                                    realtimeSocket?.sendBroadcast("match_changed")
-                                    syncActiveRemotePlayersOnce(remoteMatchId, force = true)
+                                        .onSuccess {
+                                            withContext(Dispatchers.Main) {
+                                                hapticManager.pulseDanger(preferences.value.hapticsEnabled)
+                                                _liveMatch.update { st -> st?.let { engine.applyLocalExtractionPenalty(it) } }
+                                            }
+                                            realtimeSocket?.sendBroadcast("match_changed")
+                                            syncActiveRemotePlayersOnce(remoteMatchId, force = true)
+                                        }
+                                        .onFailure {
+                                            if (lastExtractionPenaltyPhaseSent == penaltyPhaseIndex) {
+                                                lastExtractionPenaltyPhaseSent = penaltyPhaseIndex - 1
+                                            }
+                                        }
                                 }
+                            } else {
+                                lastExtractionPenaltyPhaseSent = penaltyPhaseIndex
                             }
                         }
                     }
@@ -2492,12 +2559,19 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                         val insideFinal = GeoUtils.distanceMeters(ext.activeZoneCenter, human.position) <= ext.zoneRadiusMeters + humanTol
                         if (insideFinal && ext.finalHoldProgressSeconds >= ext.finalHoldTargetSeconds) {
                             extractionCompleteSent = true
-                            hapticManager.pulseSuccess(preferences.value.hapticsEnabled)
-                            _liveMatch.update { st -> st?.let { engine.applyLocalExtractionSuccess(it) } }
                             viewModelScope.launch(Dispatchers.IO) {
                                 supabaseService.completeRunnerExtraction(remoteMatchId, myPlayerId)
-                                realtimeSocket?.sendBroadcast("match_changed")
-                                syncActiveRemotePlayersOnce(remoteMatchId, force = true)
+                                    .onSuccess {
+                                        withContext(Dispatchers.Main) {
+                                            hapticManager.pulseSuccess(preferences.value.hapticsEnabled)
+                                            _liveMatch.update { st -> st?.let { engine.applyLocalExtractionSuccess(it) } }
+                                        }
+                                        realtimeSocket?.sendBroadcast("match_changed")
+                                        syncActiveRemotePlayersOnce(remoteMatchId, force = true)
+                                    }
+                                    .onFailure {
+                                        extractionCompleteSent = false
+                                    }
                             }
                         }
                     }
@@ -2513,13 +2587,14 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                             )
                         }
                     }
-                    val emittedSec = updated.pings.firstOrNull { !it.isOutOfZoneAlert }?.emittedAtSecond
-                    if (emittedSec != null && emittedSec != prevPingSec && !updated.isGrandHuntFinalLive) {
+                    if (updated.lastPingWaveTriggeredAtSec > lastHostPingWaveTriggeredAtSec && !updated.isGrandHuntFinalLive) {
+                        val waveSec = updated.lastPingWaveTriggeredAtSec
+                        lastHostPingWaveTriggeredAtSec = waveSec
                         viewModelScope.launch(Dispatchers.IO) {
-                            supabaseService.refreshRunnerPingsOnServer(remoteMatchId, updated.elapsedSeconds)
+                            supabaseService.refreshRunnerPingsOnServer(remoteMatchId, waveSec)
                             realtimeSocket?.sendBroadcast(
                                 "ping_wave",
-                                JSONObject().apply { put("elapsed_sec", updated.elapsedSeconds) }
+                                JSONObject().apply { put("elapsed_sec", waveSec) }
                             )
                         }
                     }
@@ -2527,7 +2602,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
 
                 val hapticsOn = preferences.value.hapticsEnabled
                 val newPingSec = updated.pings.firstOrNull { !it.isOutOfZoneAlert }?.emittedAtSecond
-                if (newPingSec != null && newPingSec != prevPingSec) {
+                if ((newPingSec != null && newPingSec != prevPingSec) || updated.lastPingWaveTriggeredAtSec > prevPingWaveSec) {
                     hapticManager.pulsePing(hapticsOn)
                 }
                 if (updated.humanCapturesCount > prevCaptures) {
@@ -2536,6 +2611,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
 
                 val latestState = _liveMatch.value ?: updated
                 if (latestState.phase == MatchPhase.FINISHED) {
+                    MatchLocationForegroundService.stop(getApplication())
                     persistFinishedMatch(latestState)
                     break
                 }
@@ -2651,6 +2727,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
                     hapticManager.pulsePing(preferences.value.hapticsEnabled)
                 }
                 if (merged.phase == MatchPhase.FINISHED) {
+                    MatchLocationForegroundService.stop(getApplication())
                     persistFinishedMatch(merged)
                 }
             }
@@ -2732,6 +2809,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         val aborted = abortedState ?: return
+        MatchLocationForegroundService.stop(getApplication())
         handleOutOfZoneAlertTransition(null)
         val remoteMatchId = activeRemoteMatchId
         if (remoteMatchId != null && supabaseService.isConfigured) {
@@ -2751,9 +2829,47 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         persistFinishedMatch(aborted)
     }
 
+    private suspend fun abortMatchAwait() {
+        tickJob?.cancel()
+        remoteMatchSyncJob?.cancel()
+        var abortedState: LiveMatchState? = null
+        _liveMatch.update { current ->
+            if (current == null || current.phase == MatchPhase.FINISHED) {
+                current
+            } else {
+                val aborted = current.copy(
+                    phase = MatchPhase.FINISHED,
+                    outcome = MatchOutcome.ABORTED
+                )
+                abortedState = aborted
+                aborted
+            }
+        }
+        MatchLocationForegroundService.stop(getApplication())
+        handleOutOfZoneAlertTransition(null)
+        val aborted = abortedState ?: return
+        val remoteMatchId = activeRemoteMatchId
+        if (remoteMatchId != null && supabaseService.isConfigured) {
+            runCatching {
+                if (aborted.config.isHost) {
+                    supabaseService.finishMatchOnServer(remoteMatchId, MatchOutcome.ABORTED, actorPlayerId = myPlayerId)
+                    realtimeSocket?.sendBroadcast(
+                        "match_finished",
+                        JSONObject().apply { put("outcome", MatchOutcome.ABORTED.name) }
+                    )
+                } else {
+                    supabaseService.leaveActiveMatch(remoteMatchId, myPlayerId)
+                    realtimeSocket?.sendBroadcast("match_changed")
+                }
+            }
+        }
+        persistFinishedMatch(aborted)
+    }
+
     fun returnToSalonFromMatch() {
         tickJob?.cancel()
         remoteMatchSyncJob?.cancel()
+        MatchLocationForegroundService.stop(getApplication())
         val finishedState = _liveMatch.value
         _liveMatch.value = null
         if (isAppInForeground && _hasLocationPermission.value && _isSystemGpsEnabled.value) {
@@ -2800,6 +2916,7 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
     fun exitMatchToHome() {
         tickJob?.cancel()
         remoteMatchSyncJob?.cancel()
+        MatchLocationForegroundService.stop(getApplication())
         _liveMatch.value = null
         if (isAppInForeground && _hasLocationPermission.value && _isSystemGpsEnabled.value) {
             startGpsUpdates(highAccuracy = false)
@@ -2856,17 +2973,22 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
             zoneRadiusMeters = state.config.initialRadiusMeters
         )
         val remoteMatchId = activeRemoteMatchId
+        MatchLocationForegroundService.stop(getApplication())
+        val isAborted = state.outcome == MatchOutcome.ABORTED
         viewModelScope.launch(Dispatchers.IO) {
             if (myPlayerId.isBlank()) myPlayerId = repository.getOrCreatePlayerId()
-            repository.recordMatch(myPlayerId, entry, state.config.playerCallsign)
-            if (supabaseService.isConfigured) {
+            if (!isAborted) {
+                repository.recordMatch(myPlayerId, entry, state.config.playerCallsign)
+            }
+            if (supabaseService.isConfigured && !isAborted) {
                 if (remoteMatchId != null && state.config.isHost && state.outcome != null) {
                     supabaseService.finishMatchOnServer(remoteMatchId, state.outcome, actorPlayerId = myPlayerId)
                 }
                 supabaseService.recordMatchResult(
                     playerId = myPlayerId,
                     callsign = state.config.playerCallsign,
-                    entry = entry
+                    entry = entry,
+                    matchId = remoteMatchId
                 ).onSuccess {
                     syncPlayerAndStatsWithServer(
                         callsign = state.config.playerCallsign,
@@ -2980,6 +3102,8 @@ class ManhuntViewModel(application: Application) : AndroidViewModel(application)
         super.onCleared()
         tickJob?.cancel()
         gpsJob?.cancel()
+        adminSearchJob?.cancel()
+        MatchLocationForegroundService.stop(getApplication())
         handleOutOfZoneAlertTransition(null)
         if (_liveMatch.value == null && activeRemoteMatchId != null) {
             leaveSalon(fromOnCleared = true)

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -58,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -451,6 +453,8 @@ private fun AdminUsersTab(
                     onValueChange = onSearchQueryChange,
                     placeholder = { Text("Email, pseudo ou ID…", maxLines = 1) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSubmitSearch() }),
                     trailingIcon = {
                         IconButton(onClick = onSubmitSearch) {
                             Icon(Icons.Default.Search, contentDescription = "Rechercher", tint = TelemetryCyan)
@@ -777,6 +781,7 @@ private fun AdminSystemTab(
     var minCode by remember(rel?.minSupportedVersionCode) { mutableStateOf((rel?.minSupportedVersionCode ?: 1).toString()) }
     var releaseNotes by remember(rel?.releaseNotes) { mutableStateOf(rel?.releaseNotes ?: "") }
     var downloadUrl by remember(rel?.downloadUrl) { mutableStateOf(rel?.downloadUrl ?: "") }
+    var releaseError by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
@@ -840,15 +845,30 @@ private fun AdminSystemTab(
                         modifier = Modifier.fillMaxWidth()
                     )
 
+                    if (releaseError != null) {
+                        Text(
+                            text = releaseError!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HunterCrimson
+                        )
+                    }
+
                     Button(
                         onClick = {
-                            onSaveRelease(
-                                versionCode.toIntOrNull() ?: 1,
-                                minCode.toIntOrNull() ?: -1,
-                                versionName.trim().ifBlank { "1.0" },
-                                releaseNotes.trim(),
-                                downloadUrl.trim().ifBlank { null }
-                            )
+                            val latestCodeInt = versionCode.toIntOrNull() ?: 1
+                            val minCodeInt = minCode.toIntOrNull() ?: -1
+                            if (minCodeInt > latestCodeInt) {
+                                releaseError = "La version minimale ($minCodeInt) ne peut pas dépasser la dernière build ($latestCodeInt)."
+                            } else {
+                                releaseError = null
+                                onSaveRelease(
+                                    latestCodeInt,
+                                    minCodeInt,
+                                    versionName.trim().ifBlank { "1.0" },
+                                    releaseNotes.trim(),
+                                    downloadUrl.trim().ifBlank { null }
+                                )
+                            }
                         },
                         enabled = !isBusy,
                         colors = ButtonDefaults.buttonColors(containerColor = RunnerEmerald, contentColor = ObsidianBg),

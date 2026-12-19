@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.EmberCoreDark
@@ -132,6 +133,14 @@ fun OutOfZoneBigBrotherOverlay(
             label = "ember_flicker"
         )
 
+        val density = LocalDensity.current
+        val edgeBandPx = remember(density) { with(density) { 26.dp.toPx() } }
+        val innerInsetPx = remember(density) { with(density) { 1.dp.toPx() } }
+        val sideClampMinPx = remember(density) { with(density) { 6.dp.toPx() } }
+        val tbClampMinPx = remember(density) { with(density) { 14.dp.toPx() } }
+        val outerBloomStroke = remember(density) { Stroke(width = with(density) { 7.dp.toPx() }) }
+        val innerRimStroke = remember(density) { Stroke(width = with(density) { 2.dp.toPx() }) }
+
         val crimsonGlow = HunterCrimson
         val emberOrange = EmberOrange
         val sparkGold = SparkGold
@@ -146,7 +155,7 @@ fun OutOfZoneBigBrotherOverlay(
             if (w <= 0f || h <= 0f) return@Canvas
 
             val glowStrength = 0.34f + 0.24f * borderPulse
-            val edgeBand = 26.dp.toPx()
+            val edgeBand = edgeBandPx
 
             // 1. Soft inward glowing perimeter gradients (crimson -> ember -> transparent)
             drawRect(
@@ -207,17 +216,18 @@ fun OutOfZoneBigBrotherOverlay(
                 color = emberOrange.copy(alpha = 0.22f + 0.16f * borderPulse),
                 topLeft = Offset.Zero,
                 size = size,
-                style = Stroke(width = 7.dp.toPx())
+                style = outerBloomStroke
             )
             drawRect(
                 color = crimsonGlow.copy(alpha = 0.72f + 0.24f * borderPulse),
-                topLeft = Offset(1.dp.toPx(), 1.dp.toPx()),
-                size = Size(w - 2.dp.toPx(), h - 2.dp.toPx()),
-                style = Stroke(width = 2.dp.toPx())
+                topLeft = Offset(innerInsetPx, innerInsetPx),
+                size = Size(w - innerInsetPx * 2f, h - innerInsetPx * 2f),
+                style = innerRimStroke
             )
 
             // 2. Discreet animated "Big Brother" eyes & fire embers floating along screen edges
             val screenCenter = Offset(w * 0.5f, h * 0.5f)
+            val densityScale = density.density
             particles.forEach { p ->
                 val life = (emberClock * p.speedMultiplier + p.phaseOffset) % 1f
                 // Fire-ember alpha envelope: quick ignition -> flickering burn -> gentle fade out
@@ -231,24 +241,24 @@ fun OutOfZoneBigBrotherOverlay(
                 if (alpha <= 0.03f) return@forEach
 
                 val swayPx = sin((life * p.swayFreq * 2f * PI).toFloat() + p.phaseOffset * 11f) *
-                    p.swayAmplitudeDp.dp.toPx()
-                val risePx = life * p.riseDp.dp.toPx()
+                    (p.swayAmplitudeDp * densityScale)
+                val risePx = life * (p.riseDp * densityScale)
 
                 val pos = when (p.edge) {
                     PerimeterEdge.LEFT -> Offset(
-                        x = (w * p.insetFraction + swayPx).coerceIn(6.dp.toPx(), w * 0.085f),
+                        x = (w * p.insetFraction + swayPx).coerceIn(sideClampMinPx, w * 0.085f),
                         y = h * p.anchorFraction - risePx
                     )
                     PerimeterEdge.RIGHT -> Offset(
-                        x = (w * (1f - p.insetFraction) + swayPx).coerceIn(w * 0.915f, w - 6.dp.toPx()),
+                        x = (w * (1f - p.insetFraction) + swayPx).coerceIn(w * 0.915f, w - sideClampMinPx),
                         y = h * p.anchorFraction - risePx
                     )
                     PerimeterEdge.BOTTOM -> Offset(
-                        x = (w * p.anchorFraction + swayPx).coerceIn(14.dp.toPx(), w - 14.dp.toPx()),
+                        x = (w * p.anchorFraction + swayPx).coerceIn(tbClampMinPx, w - tbClampMinPx),
                         y = h * (1f - p.insetFraction) - risePx
                     )
                     PerimeterEdge.TOP -> Offset(
-                        x = (w * p.anchorFraction + swayPx).coerceIn(14.dp.toPx(), w - 14.dp.toPx()),
+                        x = (w * p.anchorFraction + swayPx).coerceIn(tbClampMinPx, w - tbClampMinPx),
                         y = h * p.insetFraction + risePx * 0.55f
                     )
                 }

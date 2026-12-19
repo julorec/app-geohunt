@@ -49,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -122,6 +123,19 @@ fun AccountManagerScreen(
     val linkStrength = remember(linkPassword) { AuthValidator.evaluatePassword(linkPassword) }
     val effectiveError = localError ?: errorMessage
     val isGuestAccount = !session.hasLinkedEmail
+
+    LaunchedEffect(infoMessage) {
+        val msg = infoMessage.orEmpty()
+        if (msg.contains("Mot de passe mis à jour", ignoreCase = true)) {
+            currentPassword = ""
+            newPassword = ""
+            confirmPassword = ""
+        }
+        if (msg.contains("Demande envoyée", ignoreCase = true)) {
+            newEmail = ""
+            emailConfirmPassword = ""
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -577,9 +591,6 @@ fun AccountManagerScreen(
                                     else -> {
                                         localError = null
                                         onChangePassword(currentPassword, newPassword)
-                                        currentPassword = ""
-                                        newPassword = ""
-                                        confirmPassword = ""
                                     }
                                 }
                             },
@@ -718,8 +729,6 @@ fun AccountManagerScreen(
                                     else -> {
                                         localError = null
                                         onChangeEmail(emailConfirmPassword, normalized)
-                                        newEmail = ""
-                                        emailConfirmPassword = ""
                                     }
                                 }
                             },

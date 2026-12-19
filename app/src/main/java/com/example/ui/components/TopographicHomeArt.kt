@@ -28,6 +28,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,21 +76,28 @@ private val MatteTopoFilter = ColorFilter.colorMatrix(
 fun TopographicScreenBackdrop(
     modifier: Modifier = Modifier
 ) {
+    val contourPath = remember { Path() }
+    val contourColors = remember {
+        listOf(
+            SurfaceBorder.copy(alpha = 0.18f),
+            SurfaceBorder.copy(alpha = 0.14f),
+            SurfaceBorder.copy(alpha = 0.10f)
+        )
+    }
     Canvas(modifier = modifier.fillMaxSize()) {
         val contourStroke = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
         for (i in 0 until 3) {
             val offsetY = size.height * (0.05f + i * 0.04f)
-            val path = Path().apply {
-                moveTo(size.width * 0.42f, -20f + offsetY * 0.25f)
-                cubicTo(
-                    size.width * 0.62f, offsetY * 1.1f,
-                    size.width * 0.80f, offsetY * 0.55f,
-                    size.width * 1.05f, offsetY * 1.35f
-                )
-            }
+            contourPath.reset()
+            contourPath.moveTo(size.width * 0.42f, -20f + offsetY * 0.25f)
+            contourPath.cubicTo(
+                size.width * 0.62f, offsetY * 1.1f,
+                size.width * 0.80f, offsetY * 0.55f,
+                size.width * 1.05f, offsetY * 1.35f
+            )
             drawPath(
-                path = path,
-                color = SurfaceBorder.copy(alpha = 0.18f - i * 0.04f),
+                path = contourPath,
+                color = contourColors[i],
                 style = contourStroke
             )
         }

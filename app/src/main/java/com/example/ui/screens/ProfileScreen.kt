@@ -547,7 +547,7 @@ fun ProfileScreen(
                             Text("Pseudo en partie", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                         }
                         val trimmedDraft = callsignDraft.trim()
-                        val canSaveCallsign = trimmedDraft.isNotEmpty() && trimmedDraft != preferences.callsign
+                        val canSaveCallsign = trimmedDraft.length >= 2 && trimmedDraft != preferences.callsign
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -772,7 +772,7 @@ fun ProfileScreen(
                                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                     Text("Règles du jeu", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                     Text(
-                                        text = if (rulesExpanded) "Masquer le guide" else "4 principes clés pour jouer",
+                                        text = if (rulesExpanded) "Masquer le guide" else "5 modes & règles clés",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
@@ -811,8 +811,8 @@ fun ProfileScreen(
                                 HorizontalDivider(color = SurfaceBorder)
                                 ManualItem(
                                     number = "4",
-                                    title = "Limite de jeu & mode Tempête",
-                                    body = "Jouez sans zone (libre), en Rond (jusqu'à 20 km), Polygone ou Tempête rétrécissante. Sortir d'une zone définie révèle immédiatement votre position aux chasseurs."
+                                    title = "5 modes de jeu",
+                                    body = "Classique (traque libre ou en zone), Zombie (fuyards capturés convertis en chasseurs), Tempête (zone qui rétrécit), Extraction (rejoindre les zones successives jusqu'à la finale) et Traque / Grande échelle (longue durée avec flou progressif et final en direct)."
                                 )
                             }
                         }

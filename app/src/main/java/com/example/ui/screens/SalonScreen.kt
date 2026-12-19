@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -45,12 +46,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +73,7 @@ import com.example.domain.GameMode
 import com.example.domain.GeoPoint
 import com.example.domain.GeoUtils
 import com.example.domain.MatchConfig
+import com.example.domain.MatchLimits
 import com.example.domain.PlayBoundaryMode
 import com.example.domain.PlayerRole
 import com.example.domain.SavedPlayZone
@@ -146,9 +150,10 @@ fun SalonScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Salon (Code + Joueurs), 1 = Réglages
-    var showQrScreen by remember { mutableStateOf(false) }
-    var showBoundaryScreen by remember { mutableStateOf(false) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Salon (Code + Joueurs), 1 = Réglages
+    var showQrScreen by rememberSaveable { mutableStateOf(false) }
+    var showBoundaryScreen by rememberSaveable { mutableStateOf(false) }
+    var showLeaveConfirmDialog by remember { mutableStateOf(false) }
     var copiedFeedback by remember { mutableStateOf(false) }
 
     LaunchedEffect(copiedFeedback) {
@@ -183,12 +188,21 @@ fun SalonScreen(
     val hunterCount = remember(config.lobbyPlayers) { config.lobbyPlayers.count { it.role == PlayerRole.HUNTER } }
     val runnerCount = remember(config.lobbyPlayers) { config.lobbyPlayers.count { it.role == PlayerRole.RUNNER } }
 
+    val requestLeaveSalon = {
+        if (config.lobbyPlayers.size >= 2) {
+            showLeaveConfirmDialog = true
+        } else {
+            onBack()
+        }
+    }
+
     BackHandler {
         when {
+            showLeaveConfirmDialog -> showLeaveConfirmDialog = false
             showBoundaryScreen -> showBoundaryScreen = false
             showQrScreen -> showQrScreen = false
             selectedTab != 0 -> selectedTab = 0
-            else -> onBack()
+            else -> requestLeaveSalon()
         }
     }
 
@@ -218,7 +232,7 @@ fun SalonScreen(
                         .weight(1f)
                         .padding(end = 8.dp)
                 ) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(48.dp).testTag("salon_back_button")) {
+                    IconButton(onClick = requestLeaveSalon, modifier = Modifier.size(48.dp).testTag("salon_back_button")) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Retour",
@@ -438,14 +452,15 @@ fun SalonScreen(
                                 )
                             }
                             if (config.isHost) {
+                                val canShuffle = config.lobbyPlayers.size >= 2
                                 Surface(
-                                    color = ElevatedSlate,
+                                    color = if (canShuffle) ElevatedSlate else ElevatedSlate.copy(alpha = 0.45f),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .defaultMinSize(minHeight = 48.dp)
                                         .border(1.dp, SurfaceBorder, RoundedCornerShape(12.dp))
                                         .clip(RoundedCornerShape(12.dp))
-                                        .clickable(onClick = onShuffleRoles)
+                                        .clickable(enabled = canShuffle, onClick = onShuffleRoles)
                                         .testTag("salon_shuffle_roles_button")
                                 ) {
                                     Row(
@@ -453,8 +468,19 @@ fun SalonScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Icon(Icons.Default.Shuffle, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(16.dp))
-                                        Text("Mélanger", style = MaterialTheme.typography.labelLarge, color = TextPrimary, maxLines = 1, softWrap = false)
+                                        Icon(
+                                            Icons.Default.Shuffle,
+                                            contentDescription = null,
+                                            tint = if (canShuffle) TextPrimary else TextMuted,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            "Mélanger",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (canShuffle) TextPrimary else TextMuted,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
                                     }
                                 }
                             }
@@ -723,6 +749,56 @@ fun SalonScreen(
                 onDone = { showBoundaryScreen = false }
             )
         }
+
+        if (showLeaveConfirmDialog) {
+            AlertDialog(
+                onDismissRequest = { showLeaveConfirmDialog = false },
+                containerColor = RadarSlate,
+                title = {
+                    Text(
+                        text = "Quitter le salon ?",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Text(
+                        text = if (config.isHost) {
+                            "D'autres joueurs sont dans le salon. Si vous quittez, l'hôte sera transféré à un autre joueur."
+                        } else {
+                            "Voulez-vous vraiment quitter ce salon et retourner à l'accueil ?"
+                        },
+                        color = TextSecondary
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showLeaveConfirmDialog = false
+                            onBack()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = HunterCrimson,
+                            contentColor = TextPrimary
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("salon_leave_confirm_button")
+                    ) {
+                        Text("Quitter", fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { showLeaveConfirmDialog = false },
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text("Rester", color = TextSecondary)
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -809,11 +885,7 @@ private fun SalonQuickRulesSummaryCard(
         durationMin > 60 -> "${durationMin / 60}h${(durationMin % 60).toString().padStart(2, '0')}"
         else -> "$durationMin min"
     }
-    val pingText = if (config.pingIntervalSeconds >= 60 && config.pingIntervalSeconds % 60 == 0) {
-        "${config.pingIntervalSeconds / 60}m"
-    } else {
-        "${config.pingIntervalSeconds}s"
-    }
+    val pingText = MatchLimits.formatIntervalShort(config.pingIntervalSeconds)
     val summaryDetail = when (config.gameMode) {
         GameMode.EXTRACTION -> {
             "${config.extractionPhaseCount} zones · ${GeoUtils.formatDistance(config.extractionZoneRadiusMeters)} · Ping $pingText"
